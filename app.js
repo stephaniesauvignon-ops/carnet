@@ -65,7 +65,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '31, du 23 décembre 2026';
+const VERSION = '32, du 23 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, passes: new Set(), an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null, voy: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -98,22 +98,33 @@ function poser(nom, vu) {
   s.marchand = nom; s.cats = [...new Set([...(su ? [su.cat] : []), ...(m ? m.cats : [])])].filter(c => c && cat(c) && !cat(c).cachee).slice(0, 3);
   if (!mien) { const p = su?.pour?.length ? su.pour : m?.pour || []; s.auto = s.pour = p.length ? [...p] : s.compte === 'joint' ? [...C.membres] : []; }
 }
-/** Ce qui compte comme dépense un jour donné, et le total du mois jusqu'à ce jour. */
-function duJour(j) {
-  const V = { vue: 'tout', J: N.moisJoint(ops) }, t = l => l.reduce((s, o) => s + N.effet(o, V), 0), a = actives(), l = a.filter(o => o.date === j && N.effet(o, V)).sort((x, y) => x.cree < y.cree ? 1 : -1);
-  return { l, jour: t(l), mois: t(a.filter(o => o.date.slice(0, 7) === j.slice(0, 7) && o.date <= j)) };
-}
 const jourPlus = (j, n) => { const d = new Date(j + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-function feuilleJour(j) {
-  E.jour = j; const { l, jour, mois } = duJour(j), auj = aujourdhui(), hier = jourPlus(auj, -1);
-  ouvrirFeuille(`${titre(j === auj ? "Aujourd'hui" : j === hier ? 'Hier' : 'Dépenses du jour')}<div class="periode"><button data-a="jour" data-id="${jourPlus(j, -1)}" aria-label="Jour précédent">‹</button><b>${jourFr(j, { weekday: 'long', day: 'numeric', month: 'long' })}</b><button data-a="jour" data-id="${jourPlus(j, 1)}" aria-label="Jour suivant"${j >= auj ? ' disabled' : ''}>›</button></div>
-  <div class="gros">${eur(jour)}</div><p class="doux" style="text-align:center">${MOIS[+j.slice(5, 7) - 1]}, jusqu'à ce jour : ${eur(mois)}</p>${l.map(ligneOp).join('') || '<p class="vide">Aucune dépense notée ce jour-là.</p>'}`);
+/** Premier et dernier jour de la période qui contient j. La semaine va du lundi au dimanche. */
+function bornes(per, j) {
+  if (per === 'semaine') { const a = jourPlus(j, -((new Date(j + 'T12:00:00Z').getUTCDay() + 6) % 7)); return [a, jourPlus(a, 6)]; }
+  if (per === 'mois') { const a = j.slice(0, 8) + '01'; return [a, jourPlus(jourPlus(a, 31).slice(0, 8) + '01', -1)]; }
+  return [j, j];
+}
+/** Dépenses d'une période, la plus récente d'abord, et leur total. */
+function duree(per, j) {
+  const V = { vue: 'tout', J: N.moisJoint(ops) }, [a, b] = bornes(per, j), l = actives().filter(o => o.date >= a && o.date <= b && N.effet(o, V)).sort((x, y) => x.date !== y.date ? (x.date < y.date ? 1 : -1) : x.cree < y.cree ? 1 : -1);
+  return { l, a, b, V, total: l.reduce((s, o) => s + N.effet(o, V), 0) };
+}
+const PERIODES = { jour: "Aujourd'hui", semaine: 'Cette semaine', mois: 'Ce mois' };
+function feuilleJour(j, per = E.per, y = 0) {
+  E.jour = j; E.per = per; const { l, a, b, V, total } = duree(per, j), auj = aujourdhui(), c = { day: 'numeric', month: 'short' };
+  const nom = per === 'jour' ? jourFr(j, { weekday: 'long', day: 'numeric', month: 'long' }) : per === 'semaine' ? `${jourFr(a, c)} – ${jourFr(b, c)}` : `${MOIS[+j.slice(5, 7) - 1]} ${j.slice(0, 4)}`;
+  const jours = [...new Set(l.map(o => o.date))];
+  ouvrirFeuille(`${titre('Mes dépenses')}<div class="puces">${Object.entries(PERIODES).map(([i, n]) => `<button data-a="jour" data-id="${auj}" data-per="${i}" aria-pressed="${i === per && a <= auj && b >= auj}">${n}</button>`).join('')}</div>
+  <div class="periode"><button data-a="jour" data-id="${jourPlus(a, -1)}" data-per="${per}" aria-label="Période précédente">‹</button><b>${nom}</b><button data-a="jour" data-id="${jourPlus(b, 1)}" data-per="${per}" aria-label="Période suivante"${b >= auj ? ' disabled' : ''}>›</button></div>
+  <div class="gros">${eur(total)}</div>${jours.map(d => { const x = l.filter(o => o.date === d); return (per === 'jour' ? '' : `<h3 class="jour">${jourFr(d, { weekday: 'long', day: 'numeric', month: 'long' })} · ${eur(x.reduce((s, o) => s + N.effet(o, V), 0))}</h3>`) + x.map(ligneOp).join(''); }).join('') || '<p class="vide">Aucune dépense notée sur cette période.</p>'}`);
+  feuille.scrollTop = y;
 }
 function vAjouter() {
   const s = E.s, su = s.marchand && N.suggerer(s.marchand, C.regles), autre = s.nature !== 'depense' && s.nature !== 'remboursement';
   return `<div class="tete"><div class="montant${s.m ? '' : ' nul'}" id="montant">${h(s.m || '0')} €</div><div class="puces">
   <button data-a="champ" data-id="date">${s.date ? jourFr(s.date, { day: 'numeric', month: 'short' }) : "Aujourd'hui"}</button><button data-a="paiement">${h(nomC(s.compte))} · ${h(nomC(s.moyen))}</button><button data-a="champ" data-id="marchand">${h(s.marchand || 'Commerçant')}</button>${s.nature === 'depense' || s.nature === 'contribution' ? `<button data-a="champ" data-id="freq">${s.freq ? N.FREQUENCES[s.freq][0] : 'Se répète ?'}</button>` : ''}<button data-a="coller">Coller une notification</button>${s.nature !== 'depense' ? `<button data-a="champ" data-id="nature">${N.NATURES[s.nature]}</button>` : ''}</div></div>
-  ${ops.length ? (({ l, jour, mois }) => `<button class="jourj" data-a="jour" data-id="${aujourdhui()}"><span>Aujourd'hui <b>${eur(jour)}</b><small>${l.length ? `${l.length} opération${l.length > 1 ? 's' : ''}` : 'rien de noté'}</small></span><span>Ce mois <b>${eur(mois, false)}</b></span><em>›</em></button>`)(duJour(aujourdhui())) : ''}
+  ${ops.length ? `<div class="jourj">${Object.entries(PERIODES).map(([i, n]) => `<button data-a="jour" data-id="${aujourdhui()}" data-per="${i}"><small>${n}</small><b>${eur(duree(i, aujourdhui()).total, i === 'jour')}</b></button>`).join('')}</div>` : ''}
   <div class="clavier">${[...'123456789,0'].map(k => `<button data-a="touche" data-id="${k}">${k}</button>`).join('')}<button data-a="touche" data-id="x" aria-label="Effacer le dernier chiffre">⌫</button></div>
   <div class="corps">${autre ? '' : `<p class="question">Pour qui ?</p>${choixPour('pour', s.pour.length ? s.pour : su?.pour || [])}${s.cats?.length ? `<p class="question">Comme d'habitude</p><div class="puces">${s.cats.map(c => `<button class="hab" data-a="ajout" data-cat="${h(c)}">${h(nomCat(c))}</button>`).join('')}</div>` : ''}<p class="question">${s.cats?.length ? 'Ou un autre type' : "Quel type d'achat ?"}</p>`}${autre ? `<div class="pile"><button class="plein" data-a="ajout" data-cat="">Enregistrer</button></div>` : tuiles('ajout', s.cats?.[0])}
   <button class="lien" data-a="ajout" data-cat="?">Classer plus tard</button> <button class="lien" data-a="champ" data-id="nature">Pas une dépense ?</button>
@@ -399,7 +410,7 @@ function feuilleDetail() {
   ouvrirFeuille(titre(N.nomLisible(g.l[0].marchand) || 'Sans nom') + `<p class="doux">Touche une ligne pour la modifier seule. « Fermer » revient à la liste.</p>` + [...g.l].sort((a, b) => a.date < b.date ? 1 : -1).map(o => `<div class="une"><h3 class="jour">${jourFr(o.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</h3>${causale([o])}${ligneOp(o)}</div>`).join(''));
 }
 /** Où revenir après une fiche : le détail de la liste, le groupe en cours, ou l'écran. */
-const revenir = () => E.jour ? feuilleJour(E.jour) : E.detail ? feuilleDetail() : feuilleGroupe(serie());
+const revenir = () => E.jour ? feuilleJour(E.jour, E.per, E.yJour) : E.detail ? feuilleDetail() : feuilleGroupe(serie());
 function feuilleDoublons() {
   const l = N.nonConfirmees(ops), a = l.filter(x => x.b), s = l.filter(x => !x.b), li = (t, o) => `<p><small>${t} : ${jourFr(o.date, { day: 'numeric', month: 'short', year: 'numeric' })} · ${h(nomC(N.releve(o)))} · ${h(N.nomLisible(o.marchand) || 'Sans nom')}</small></p>`;
   ouvrirFeuille(`${titre('Contrôler les doublons')}<p class="doux">Opérations de ton classeur que la banque n'a pas confirmées, alors que son relevé couvre cette date.</p>${l.length ? '' : '<p><b>Tout est en ordre.</b> Aucun doublon possible entre ton classeur et les relevés de la banque.</p>'}
@@ -501,7 +512,7 @@ const A = {
   precision: d => { $('#toast').className = ''; feuillePrecision(d.id); },
   preciserPour: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { pour: basculer(o.pour, d.v) }, maintenant()); apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
   preciser: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { [d.k]: o[d.k] === d.v ? '' : d.v }, maintenant()); if (d.k === 'sous') apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
-  op: d => feuilleOp(d.id), rembourse: d => { const g = groupes().find(x => x.k === d.id); if (!g) return; if (g.l.length > 1) { E.serie = g.k; feuilleGroupe(g); toast('Choisis le virement, puis mets « Remboursement » dans Nature.'); } else feuilleOp(g.l[0].id, 'remboursement'); }, jour: d => feuilleJour(d.id), fermer: () => { if (E.jour && $('#fop')) return feuilleJour(E.jour); if (E.detail) return $('#fop') && E.detail.plusieurs ? feuilleDetail() : feuillePropositions(E.detail.y); const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
+  op: d => { if (E.jour) E.yJour = feuille.scrollTop; feuilleOp(d.id); }, rembourse: d => { const g = groupes().find(x => x.k === d.id); if (!g) return; if (g.l.length > 1) { E.serie = g.k; feuilleGroupe(g); toast('Choisis le virement, puis mets « Remboursement » dans Nature.'); } else feuilleOp(g.l[0].id, 'remboursement'); }, jour: d => feuilleJour(d.id, d.per), fermer: () => { if (E.jour && $('#fop')) return feuilleJour(E.jour, E.per, E.yJour); if (E.detail) return $('#fop') && E.detail.plusieurs ? feuilleDetail() : feuillePropositions(E.detail.y); const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
   supprimer: async d => { const o = ops.find(x => x.id === d.id); annulation = { mod: [o], sup: [] }; await ecrire([{ ...o, supprime: true, maj: maintenant() }]); rendre(true); revenir(); toast('Opération supprimée', [['annuler', 'Annuler', '']]); },
   propositions: () => { E.tri = {}; feuillePropositions(); },
   propdet: d => { const g = N.propositions(ops, C.regles).find(g => g.k === d.id); if (!g) return; E.detail = { k: g.k, plusieurs: g.l.length > 1, y: feuille.scrollTop }; g.l.length > 1 ? feuilleDetail() : feuilleOp(g.l[0].id); },
