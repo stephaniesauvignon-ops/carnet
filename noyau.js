@@ -81,8 +81,9 @@ const LIBELLES = [
   /cart[ae]\s*\*+\s*\d+\s*-\s*(.+?)(?:\s*-\s*da contab.*)?$/i,
   /^(?:pagamento tramite pos\W+)?(.+?)\s*\d{2}\/\d{2}(?:\/\d{2,4})?\s*-\s*\d{1,2}[:.]\d{2}.*$/i, /^vs\.?\s*disp\..*?\bfavore\s+(.+)$/i];
 /** Nom lisible tiré d'un libellé bancaire ; le texte d'origine reste dans la ligne du relevé. */
+const PIED = /\s+(segue a pagina|saldo finale|estratto del conto corrente)\b.*$/i; // bas de page d'un relevé PDF collé au nom
 export function nomLisible(l) {
-  l = String(l ?? '').replace(/\s+/g, ' ').trim();
+  l = String(l ?? '').replace(/\s+/g, ' ').trim().replace(PIED, '');
   for (const r of LIBELLES) for (const x of l.split(' · ')) { const m = x.match(r), n = m && m[1].replace(/\s*-?\s*carta n\.?.*$/i, '').replace(/^[\s:·.-]+|[\s:·-]+$/g, ''); if (n && /[a-z]{2}/i.test(n)) return n.length > 60 ? n.slice(0, 60).replace(/\s+\S*$/, '') : n; }
   return l;
 }
@@ -94,10 +95,14 @@ export function dateAchat(l, date) {
 }
 /** Clé qui regroupe les libellés d'un même commerçant. */
 export function cleMarchand(l) {
-  return sansAccent(nomLisible(l)).replace(/pagamento tramite pos|pagamento (internet|pos)|operazione (pos|carta)|acquisto (presso|pos)?/g, ' ')
-    .replace(/\S*\d\S*/g, ' ').replace(/[^a-z&' ]/g, ' ').replace(/\b(srl|spa|snc|sas|milano|mi|it|ita|presso)\b/g, ' ')
-    .replace(/\s+/g, ' ').trim();
+  const c = sansAccent(nomLisible(l)).replace(/pagamento tramite pos|pagamento (internet|pos)|operazione (pos|carta)|acquisto (presso|pos)?/g, ' ')
+    .replace(/\b(segue a pagina|saldo finale|estratto del conto|notprovide|mandato)\b.*$|\bnotprovided\b.*$/, ' ').replace(/^\s*(sumup|zettle|sum|mgp|sp)\s*_?\s*\*/, ' ')
+    .replace(/\S*\d\S*/g, ' ').replace(/[^a-z&' ]/g, ' ').replace(/\b(srl|spa|snc|sas|milano|mi|it|ita|presso)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  // Adresse après le nom (« Salone Prova Via Roma ») et mention PayPal finale : même commerçant.
+  return c.replace(/^(\S{5,}|\S+ \S.*?) (via|corso|viale|piazza|piazz|largo)( .*)?$/, '$1').replace(/^(.{4,}) paypal$/, '$1');
 }
+/** Règles apprises avec une ancienne écriture des noms : on garde la plus récente pour chaque commerçant. */
+export const reglesAJour = regles => { const r = {}; for (const [k, v] of Object.entries(regles || {})) { const n = cleMarchand(k); if (n) r[n] = v; } return r; };
 const GENERIQUE = /amazon|amzn|^paypal|^altro$|^bonifico$|^pagamento$|^$/;
 export const estGenerique = l => GENERIQUE.test(cleMarchand(l));
 
@@ -363,6 +368,7 @@ export function devinerNature(l, montant) {
   return 'depense';
 }
 const INDICES = [
+  [/direction generale des fin|agenzia delle entrate|\bf24\b|\btari\b/, 'Impôts'], [/senza frontiere|amnesty|unicef|emergency ong|\bairc\b/, 'Dons / associations'],
   [/feltrinelli|librer|libracc|waterstones|mondadori|\bfnac/, 'Loisirs'], [/decathlon|\bsport|palestra|\bgym\b/, 'Sport'], [/funivi|chateau|musee|museo|cinema|teatro|roman baths/, 'Sorties'],
   [/farmac|dentist|medic|medi-market|ottica|santagostino|\basst\b|ospedal|poliambul/, 'Santé'],
   [/hotel|agriturismo|villaggio|\besso|\beni\b|autostrad|telepass|autoroute|escota|\bsatap|\baspit|trenitalia|italo\b|terravision|tap ?& ?go|\batac\b|\bgtt\b|\ba\.?t\.?m\b/, 'Transport / voyages'],
@@ -373,7 +379,7 @@ const INDICES = [
 /** Suggestion : règle apprise (sûre) ou indice de libellé (à confirmer). */
 export function suggerer(l, regles) {
   if (!estGenerique(l)) { const r = regles[cleMarchand(l)]; if (r) return { ...r, sur: true }; }
-  const s = sansAccent(l), i = INDICES.find(([r]) => r.test(s));
+  const s = sansAccent(nomLisible(l)), i = INDICES.find(([r]) => r.test(s));
   return i ? { cat: i[1], sur: false } : null;
 }
 
@@ -435,6 +441,15 @@ export function controler(lignes) {
     const k = [releve(o), o.date, o.montant, sansAccent(o.marchand)].join('|');
     if (vus.has(k) && o.nature !== 'transfert' && !o.motif) signale(o, 'double'); vus.add(k);
   }
+}
+/** Opérations en attente que l'application sait déjà classer : « connu » (commerçant déjà classé par toi) ou « idée » (d'après le nom). */
+export function propositions(ops, regles) {
+  const H = { ...habitudes(ops), ...reglesAJour(regles) }, g = new Map();
+  for (const o of ops) if (!o.supprime && o.aVerifier && o.nature === 'depense' && ['', 'suggestion', undefined].includes(o.motif)) {
+    const s = suggerer(o.marchand, H), cat = s?.sur ? s.cat : (!PIED.test(o.marchand) && o.cat) || s?.cat; if (!cat) continue;
+    const k = [s?.sur ? 'connu' : 'idee', estGenerique(o.marchand) ? /ama?zo?n/i.test(o.marchand) ? 'amazon' : o.id : cleMarchand(o.marchand), cat].join('|'), x = g.get(k) || g.set(k, { k, sur: !!s?.sur, cat, sous: s?.sur ? s.sous || '' : '', pour: s?.sur ? s.pour || [] : [], l: [] }).get(k); x.l.push(o);
+  }
+  return [...g.values()].sort((a, b) => b.sur - a.sur || b.l.length - a.l.length);
 }
 /** « Carburant » mis à tort dans le classeur : on retire l'étiquette. Les achats pas encore vérifiés reçoivent la catégorie que leur nom suggère, sinon « À classer ». Rien ne change pour un choix déjà fait. */
 const STATION = /\b(esso|eni\b|agip|q8|ip\b|tamoil|shell|total|repsol|carbur|stazione di servizio|benzin|petrol|distrib)/i;

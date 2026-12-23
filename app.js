@@ -40,7 +40,7 @@ const dico = () => { const d = { famille: C.membres, enfants: C.membres.filter(m
 /** Met les réglages d'une version précédente au format actuel. */
 function migrerConf(c) {
   const n = { ...CONF(), ...c }; if (c?.v >= 5 || !c) return n;
-  const vieux = c.cats || []; n.v = 5; n.libelles = { ...CONF().libelles, ...c.libelles };
+  const vieux = c.cats || []; n.v = 5; n.libelles = { ...CONF().libelles, ...c.libelles }; n.regles = N.reglesAJour(n.regles);
   n.cats = [...structuredClone(N.CATEGORIES).map(d => { const v = vieux.find(x => x.id === d.id); return v && v.nom !== v.id ? { ...d, nom: v.nom } : d; }), ...vieux.filter(x => !N.CATEGORIES.some(d => d.id === x.id)).map(x => x.id === 'Beauté / vêtements' ? { ...x, cachee: true } : x)];
   n.regles = Object.fromEntries(Object.entries(n.regles).filter(([, r]) => r.cat !== 'Beauté / vêtements')); n.contextes = [...new Set([...N.CONTEXTES, ...(c.contextes || []).filter(x => !['Enfants', 'Ménage', 'Sortie'].includes(x))])]; delete n.personnes; delete n.noms; delete n.dernierCompte;
   return n;
@@ -58,7 +58,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '27, du 23 décembre 2026';
+const VERSION = '28, du 23 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, passes: new Set(), an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -143,7 +143,7 @@ function vVerifier() {
   if (E.file === 'pour') return vPour();
   let G = groupes(); const n = G.reduce((s, g) => s + g.l.length, 0); let r = devant(G.filter(g => !E.passes.has(g.k)));
   if (!r.length && G.length) { E.passes.clear(); r = G; }
-  const nc = ops.filter(o => !o.supprime && o.motif === 'carburant').length;
+  const nc = ops.filter(o => !o.supprime && o.motif === 'carburant').length, np = N.propositions(ops, C.regles).reduce((s, g) => s + g.l.length, 0);
   if (!r.length) return `<div class="corps">${enteteVerif()}<p class="vide">Tous les types d'achat sont vérifiés.</p></div>`;
   const { k, l, t } = r[0], o = l[0], pv = E.pq.length ? E.pq : o.pour;
   const act = (a, x) => `<button class="plein" data-a="grp" data-id="${h(k)}" data-n="${a}">${x}</button>`;
@@ -151,7 +151,7 @@ function vVerifier() {
     : o.motif === 'credit' ? act('contribution:partenaire', `De ${h(nomC('conjoint'))}`) + act('contribution:perso', 'De moi') + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Ni l'un ni l'autre</button>`
     : o.motif === 'double' ? act('ok', 'Deux vrais achats, garder') + `<button class="bord danger" data-a="grp" data-id="${h(k)}" data-n="sup">C'est un doublon, supprimer celui-ci</button>` : o.motif === 'separer' ? '' : o.nature === 'revenu' && !o.motif ? (N.sansAccent(o.marchand).includes(N.sansAccent(nomC('conjoint'))) ? act('transfert', `De ${h(nomC('conjoint'))} : pas un revenu`) + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Garder « Revenu »</button>` : act('ok', 'Garder « Revenu »') + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="transfert">Pas un revenu : argent déplacé</button>`) : o.cat || o.nature !== 'depense' ? act('ok', `Garder « ${h(o.nature === 'depense' ? nomCat(o.cat) : N.NATURES[o.nature])} »`) : '';
   const s = !o.cat || o.motif ? N.suggerer(o.marchand, C.regles)?.cat : o.cat;
-  return `<div class="corps">${enteteVerif()}${nc > 1 ? `<div class="carte"><p class="motif">${nc} dépenses sont marquées « Carburant » par erreur dans ton classeur.</p><p><small>L'application retire ce mot et propose une catégorie d'après le nom du commerçant, sinon « À classer ». Tes propres réponses ne changent pas.</small></p><div class="pile"><button class="plein" data-a="carburant">Corriger d'un coup</button></div></div>` : ''}<small>${n} opération${n > 1 ? 's' : ''}, regroupée${n > 1 ? 's' : ''} en ${G.length} question${G.length > 1 ? 's' : ''}. Les plus gros montants d'abord.</small>
+  return `<div class="corps">${enteteVerif()}${nc > 1 ? `<div class="carte"><p class="motif">${nc} dépenses sont marquées « Carburant » par erreur dans ton classeur.</p><p><small>L'application retire ce mot et propose une catégorie d'après le nom du commerçant, sinon « À classer ». Tes propres réponses ne changent pas.</small></p><div class="pile"><button class="plein" data-a="carburant">Corriger d'un coup</button></div></div>` : ''}${np > 2 ? `<button class="bord" data-a="propositions" style="margin-bottom:10px">${np} opérations que je sais classer : voir la liste</button>` : ''}<small>${n} opération${n > 1 ? 's' : ''}, regroupée${n > 1 ? 's' : ''} en ${G.length} question${G.length > 1 ? 's' : ''}. Les plus gros montants d'abord.</small>
   <div class="carte"><h2>${h(N.nomLisible(o.marchand) || 'Sans nom')}</h2><p><b>${eur(t)}</b> · ${periodeGroupe(l)}<br><small>${h(nomC(o.compte))} · ${h(nomC(o.moyen))}${o.type ? ' · ' + h(o.type) : ''}</small></p>${causale(l)}${o.motif ? `<p class="motif">${N.MOTIFS[o.motif]}</p>` : ''}
   ${o.nature === 'depense' || o.nature === 'remboursement' ? `<p class="question">Pour qui ? (facultatif)</p>${choixPour('pq', pv, `data-id="${h(k)}"`)}` : ''}<div class="pile">${rapide}</div></div>${o.nature === 'depense' || o.nature === 'remboursement' ? `<p>${l.length > 1 ? `Touche un type d'achat pour classer les ${l.length} d'un coup :` : "Touche le bon type d'achat :"}</p>${tuiles('grp', s, k)}` : ''}
   <div class="duo"><button class="bord" data-a="passer" data-id="${h(k)}">Passer</button><button class="bord" data-a="${l.length > 1 ? 'voirgrp' : 'op'}" data-id="${h(l.length > 1 ? k : o.id)}">${l.length > 1 ? 'Une par une' : 'Détails'}</button></div></div>`;
@@ -325,6 +325,11 @@ function feuillePrecision(id) {
   const o = ops.find(x => x.id === id), plan = planDe(o), c = cat(o.cat), p = (k, l) => `<div class="puces">${l.map(x => `<button data-a="preciser" data-id="${h(id)}" data-k="${k}" data-v="${h(x)}" aria-pressed="${o[k] === x}">${h(x)}</button>`).join('')}</div>`;
   ouvrirFeuille(`${titre(`${eur(Math.abs(o.montant))} · ${nomCat(o.cat) || 'À classer'}`)}${c?.subs.length ? `<h2>Plus précisément</h2>${p('sous', c.subs)}` : ''}<h2>Pour qui</h2>${choixPour('preciserPour', o.pour, `data-id="${h(id)}"`)}<h2>Se répète ?</h2><div class="puces">${[['', 'Non'], ['mensuel', 'Tous les mois'], ['trimestriel', 'Tous les 3 mois'], ['annuel', 'Une fois par an']].map(([i, n]) => `<button data-a="repeter" data-id="${h(id)}" data-v="${i}" aria-pressed="${(plan?.freq || '') === i}">${n}</button>`).join('')}</div>${plan ? `<p class="doux">Les prochaines sont dans « À venir ». <button class="lien" data-a="prevu" data-id="${h(plan.id)}">Date de fin et réglages</button></p>` : ''}<h2>Contexte</h2>${p('contexte', C.contextes)}<div class="pile"><button class="plein" data-a="fermer">Terminé</button><button class="bord" data-a="op" data-id="${h(id)}">Tous les champs</button></div>`);
 }
+function feuillePropositions() {
+  const G = N.propositions(ops, C.regles), nb = l => l.reduce((s, g) => s + g.l.length, 0);
+  const bloc = (t, p, l) => l.length ? `<h2>${t} (${nb(l)})</h2><p class="doux">${p}</p>${l.map(g => `<label class="prop-l"><input type="checkbox" name="k" value="${h(g.k)}" checked><span><b>${h(N.nomLisible(g.l[0].marchand))}</b><small>${h([nomCat(g.cat), nomsPour(g.pour)].filter(Boolean).join(' · '))}</small></span><small>${g.l.length > 1 ? g.l.length + ' × · ' : ''}${eur(g.l.reduce((s, o) => s + o.montant, 0))}</small></label>`).join('')}` : '';
+  ouvrirFeuille(`${titre('Je sais les classer')}${G.length ? `<form id="fprop"><p class="doux">Décoche ce qui est faux, puis valide. Le reste ne bouge pas.</p>${bloc('Commerçants que tu as déjà classés', 'Je reprends ton choix.', G.filter(g => g.sur))}${bloc("Idées d'après le nom", 'À relire : je peux me tromper.', G.filter(g => !g.sur))}<div class="pile"><button class="plein">Classer les lignes cochées</button></div></form>` : '<p>Rien à proposer pour le moment.</p>'}`);
+}
 function feuilleDoublons() {
   const l = N.nonConfirmees(ops), a = l.filter(x => x.b), s = l.filter(x => !x.b), li = (t, o) => `<p><small>${t} : ${jourFr(o.date, { day: 'numeric', month: 'short', year: 'numeric' })} · ${h(nomC(N.releve(o)))} · ${h(N.nomLisible(o.marchand) || 'Sans nom')}</small></p>`;
   ouvrirFeuille(`${titre('Contrôler les doublons')}<p class="doux">Opérations de ton classeur que la banque n'a pas confirmées, alors que son relevé couvre cette date.</p>${l.length ? '' : '<p><b>Tout est en ordre.</b> Aucun doublon possible entre ton classeur et les relevés de la banque.</p>'}
@@ -421,6 +426,7 @@ const A = {
   preciser: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { [d.k]: o[d.k] === d.v ? '' : d.v }, maintenant()); if (d.k === 'sous') apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
   op: d => feuilleOp(d.id), fermer: () => { const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
   supprimer: async d => { const o = ops.find(x => x.id === d.id); annulation = { mod: [o], sup: [] }; await ecrire([{ ...o, supprime: true, maj: maintenant() }]); rendre(true); feuilleGroupe(serie()); toast('Opération supprimée', [['annuler', 'Annuler', '']]); },
+  propositions: () => feuillePropositions(),
   carburant: async () => { const y = N.corrigerCarburant(ops, C.regles, maintenant()), i = new Set(y.map(o => o.id)); annulation = { mod: ops.filter(o => i.has(o.id)), sup: [] }; await ecrire(y); E.passes.clear(); E.serie = null; rendre(); toast(`${y.length} dépenses corrigées`, [['annuler', 'Annuler', '']]); },
   passer: d => { E.serie = null; E.passes.add(d.id); E.pq = []; rendre(); }, file: d => { E.serie = null; E.file = d.id; E.pourCat = null; E.pq = []; E.passes.clear(); rendre(); }, par: d => { E.serie = null; E.par = d.id; E.pq = []; rendre(); },
   pq: d => { const g = d.id && groupes().find(x => x.k === d.id); E.pq = basculer(E.pq.length || !g ? E.pq : g.l[0].pour, d.v); rendre(true); },
@@ -511,6 +517,12 @@ function ouvrirOps(axe, valeur, an) {
 }
 const lirePrevu = d => ({ ...Object.fromEntries(d), nom: d.get('nom').trim(), montant: Math.abs(N.lireMontant(d.get('montant')) || 0), pour: d.getAll('pour') });
 const S = {
+  fprop: async (f, d) => {
+    const K = new Set(d.getAll('k')), t = maintenant(), G = N.propositions(ops, C.regles).filter(g => K.has(g.k)); if (!G.length) return toast('Aucune ligne cochée.');
+    const av = G.flatMap(g => g.l), regles = structuredClone(C.regles), y = G.flatMap(g => g.l.map(o => N.modifier(o, { cat: g.cat, sous: g.sous || (g.cat === o.cat ? o.sous : ''), ...(!o.pour.length && g.pour.length ? { pour: [...g.pour] } : {}), aVerifier: false, motif: '' }, t)));
+    for (const g of G) if (!g.sur) apprendre(y.find(o => o.id === g.l[0].id), C.regles);
+    annulation = { mod: av, sup: [], regles }; await ecrire(y); E.passes.clear(); E.serie = null; feuille.close(); rendre(); toast(`${y.length} opérations classées`, [['annuler', 'Annuler', '']]);
+  },
   fchamp: (f, d) => { const v = d.get('v').trim(); if (f.dataset.k === 'date') E.s.date = v === aujourdhui() ? '' : v; else E.s.marchand = v; feuille.close(); rendre(); },
   fnotif: (f, d) => { remplir(d.get('t')); feuille.close(); rendre(); },
   fop: async (f, d) => {

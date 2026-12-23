@@ -217,3 +217,10 @@ test('carburant à tort : étiquette retirée, catégorie proposée, choix déj�
   a.deepEqual(y.map(o => [o.id, o.type, o.cat, o.aVerifier]), [['PIZZERIA PROVA', '', 'Restaurants et cafés', true], ['NEGOZIO PROVA', '', '', true], ['ESSO123ROC', 'Carburant', T1, false], ['LIBRERIA FATTA', '', 'Cadeaux', false], ['REGOLA PROVA', '', 'Sport', false]]);
   a.deepEqual(y[4].pour, ['moi']); a.ok(y.every(o => o.motif === ''));
 });
+test('même commerçant écrit autrement, et opérations en attente reconnues', () => {
+  const k = N.cleMarchand('SALONE PROVA MILANO'); for (const x of ['Salone Prova Milano Via Roma 12', 'SumUp *Salone Prova Milano', 'SALONE PROVA SEGUE A PAGINA SUCCESSIVA ESTRATTO DEL CONTO', 'Salone Prova (PayPal)', k]) a.equal(N.cleMarchand(x), k, x);
+  a.equal(N.cleMarchand('LA VIA DEL TE'), 'la via del te'); a.notEqual(N.cleMarchand('Salone Altro'), k); a.deepEqual(N.reglesAJour({ 'salone prova via roma': { cat: 'X' } }), { [k]: { cat: 'X' } });
+  const p = (marchand, x = {}) => ({ ...op({ marchand }), id: marchand, pour: [], cat: '', aVerifier: true, motif: '', ...x });
+  const r = N.propositions([p('Salone Prova Via Pe'), p('PIZZERIA NUOVA'), p('BOH'), p('Salone Prova', { motif: 'double' }), p('SALONE PROVA', { aVerifier: false })], { [k]: { cat: 'Beauté / soins', sous: '', pour: ['moi'] } });
+  a.deepEqual(r.map(g => [g.sur, g.cat, g.l.map(o => o.id)]), [[true, 'Beauté / soins', ['Salone Prova Via Pe']], [false, 'Restaurants et cafés', ['PIZZERIA NUOVA']]]);
+});

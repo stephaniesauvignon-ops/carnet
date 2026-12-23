@@ -53,3 +53,4 @@ body.defile nav .roue{visibility:hidden}
 .dates{margin-top:4px}.dates label{margin:0;font-size:14px}
 .causale{margin:8px 0;padding-left:10px;border-left:3px solid currentColor}.causale p{margin:2px 0;overflow-wrap:anywhere}
 dialog header .puce{flex:none;white-space:nowrap}dialog header h2{min-width:0;overflow-wrap:anywhere}
+.prop-l{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--trait);margin:0}.prop-l input{width:24px;min-height:24px;height:24px;flex:none;margin:0}.prop-l span{flex:1;min-width:0;overflow-wrap:anywhere}.prop-l span small{display:block}.prop-l>small{white-space:nowrap}
