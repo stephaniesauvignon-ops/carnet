@@ -1,0 +1,219 @@
+// Données entièrement fictives. Lancer : node --test tests/
+import test from 'node:test'; import a from 'node:assert/strict'; import * as N from '../noyau.js';
+const V = { vue: 'tout', J: new Map() }, T = '2026-01-01T00:00:00Z', op = o => ({ id: N.nouvelId(), date: '2026-03-10', montant: -1000, nature: 'depense', compte: 'perso', moyen: 'cb', marchand: 'Bar', cat: '', pour: [], empreintes: [], maj: T, ...o });
+const banque = (csv, compte = 'perso', regles = {}) => { const L = N.lireCSV(csv); return N.lignesBanque(L, N.reperer(L), compte, regles); };
+const CSV = 'Conto demo\nData operazione;Data valuta;Descrizione;Importo\n10/03/2026;11/03/2026;Bar Rossi;-2,50\n10/03/2026;11/03/2026;Bar Rossi;-2,50\n12/03/2026;12/03/2026;Esselunga;-1.234,56\n13/03/2026;13/03/2026;Ricarica carta prepagata;-100,00\n13/03/2026;13/03/2026;Commissione ricarica carta;-1,00\n';
+test('montants', () => { for (const [x, y] of [['1.234,56', 123456], ['-12,5', -1250], ['12.50', 1250], ['1,234.56', 123456], ['€ 1.234', 123400], ['(3,00)', -300], ['5,00-', -500], [-19.99, -1999], ['0.125', 13], ['abc', null], ['', null], ['12,', 1200]]) a.equal(N.lireMontant(x), y, x); });
+test('dates', () => { a.equal(N.lireDate('01/02/2026'), '2026-02-01'); a.equal(N.lireDate('31/02/2026'), null); a.equal(N.lireDate(46054), '2026-02-01'); a.equal(N.lireDate('1.2.26'), '2026-02-01'); });
+test('notification', () => { a.deepEqual(N.lireNotification('Pagamento di € 12,50 presso BAR ROSSI il 10/03'), { montant: 1250, marchand: 'BAR ROSSI' }); a.equal(N.lireNotification('Hai speso 1.200,00 EUR').montant, 120000); a.equal(N.lireNotification('bonjour').montant, null); });
+test('réimport identique : rien de nouveau, vrais achats répétés conservés', () => {
+  const r = banque(CSV); a.equal(r.lignes.length, 5);
+  const ops = N.appliquer(N.rapprocher([], r.lignes, 'banque'), 'l1', 'banque', T); a.equal(ops.length, 5);
+  a.ok(N.rapprocher(ops, banque(CSV).lignes, 'banque').every(p => p.etat === 'connu'));
+  ops[0].supprime = true; ops[2].montant = -5; a.ok(N.rapprocher(ops, banque(CSV).lignes, 'banque').every(p => p.etat === 'connu'));
+  a.equal(N.bilan(ops.map(o => ({ ...o, supprime: false })), V).net, 250 + 250 + 5 + 100);
+});
+test('saisie manuelle rapprochée une seule fois', () => {
+  const m = op({ date: '2026-03-09', montant: -250, cat: 'Restaurants et cafés', marchand: 'Bar Rossi' }), p = N.rapprocher([m], banque(CSV).lignes, 'banque');
+  a.deepEqual(p.map(x => x.etat), ['rapproche', 'nouveau', 'nouveau', 'nouveau', 'nouveau']);
+  const o = N.appliquer(p, 'l1', 'banque', T)[0]; a.equal(o.id, m.id); a.equal(o.cat, 'Restaurants et cafés');
+  const x = N.annulerLot(N.fusionner([m], N.appliquer(p, 'l1', 'banque', 'z')), 'l1', T); a.equal(x.supprimer.length, 4); a.equal(x.modifier[0].empreintes.length, 0);
+});
+test('un achat en espèces ou une recharge ne sont pas confondus', () => {
+  a.equal(N.rapprocher([op({ montant: -250, moyen: 'especes' })], banque(CSV).lignes, 'banque')[0].etat, 'nouveau');
+  a.equal(N.rapprocher([op({ montant: -10000, date: '2026-03-13' })], banque(CSV).lignes, 'banque')[3].etat, 'nouveau');
+});
+test('achat PayPal et débit bancaire : une seule dépense', () => {
+  const b = N.appliquer(N.rapprocher([], banque('Data;Descrizione;Importo\n12/03/2026;PayPal addebito;-30,00\n').lignes, 'banque'), 'l1', 'banque', T);
+  const p = N.rapprocher(b, banque('"Data","Nome","Tipo","Valuta","Lordo"\n"10/03/2026","Boutique Demo","Pagamento","EUR","-30,00"\n"10/03/2026","X","Pagamento","USD","-9,00"\n', 'paypal').lignes, 'banque');
+  a.equal(p.length, 1); a.equal(p[0].etat, 'rapproche'); a.match(N.appliquer(p, 'l2', 'banque', T)[0].marchand, /Boutique/);
+});
+test('compte joint : jamais les deux', () => {
+  const v = op({ nature: 'contribution', montant: -80000 }), j = op({ compte: 'joint', montant: -5000, empreintes: [{}] }), m = op({ compte: 'joint', moyen: 'especes', montant: -6000 }), r = op({ compte: 'joint', nature: 'retrait', montant: -10000 });
+  const v2 = (l, vue) => ({ vue, J: N.moisJoint(l) }), net = (l, p) => N.bilan(l, v2(l, p)).net;
+  a.equal(net([v], 'tout'), 80000); a.equal(net([v, j], 'tout'), 5000); a.equal(net([v, j], 'famille'), 80000);
+  a.equal(net([v, r, m], 'tout'), 80000); a.equal(net([v, r, m], 'famille'), 80000); a.equal(N.ventiler([v, r, m], 'moyen', v2([v, r, m], 'tout')).get('especes'), 6000);
+  a.equal(net([v, j, r, m], 'tout'), 11000); a.equal(N.poche([v, j, r, m], 'joint'), 4000); a.equal(N.poche([v, j, r, m], 'perso'), 0);
+});
+test('remboursements, transferts, revenus et retraits séparés', () => {
+  const b = N.bilan([op({}), op({ nature: 'remboursement', montant: 400 }), op({ nature: 'transfert', montant: -9 }), op({ nature: 'revenu', montant: 99 }), op({ nature: 'retrait', montant: -70 })], V);
+  a.deepEqual([b.brut, b.rembourse, b.net, b.transferts, b.revenus, b.retraits], [1000, 400, 600, 9, 99, 70]);
+});
+test('comparaison sur mois communs, mois en cours coupé au même jour', () => {
+  const o = [op({ date: '2025-01-05' }), op({ date: '2025-02-05' }), op({ date: '2025-03-05' }), op({ date: '2025-03-25' }), op({ date: '2026-01-05' }), op({ date: '2026-03-05' })];
+  const c = N.comparer(o, 2026, V, '2026-03-10'); a.deepEqual(c.mois, ['01', '03']); a.equal(c.p, 2000); a.equal(c.n, 2000);
+});
+test('historique : signalements et identifiants', () => {
+  const H = ['ID historique', 'Date comptable', 'Source', 'Libellé', 'Catégorie harmonisée', 'Type de dépense', 'Personne / affectation', 'Contexte', 'Voyage / séjour', 'Montant signé (€)', 'Inclure dans dépenses', 'Sortie nette (€)', 'À préciser', 'Note de classement'];
+  const r = (id, d, s, l, c, t, m, inc = 'Oui') => [id, d, s, l, c, t, 'À préciser', 'Quotidien', null, m, inc, inc === 'Oui' && m < 0 ? -m : 0, 'Non', null];
+  const x = N.lignesHistorique([H, r('A', '28/04/2025', 'Compte personnel', 'Ordine', 'À classer', 'Variable', -800), r('B', '29/04/2025', 'Compte joint', 'Da', 'Transferts internes', 'Transfert', 800, 'Non'),
+    r('C', '28/05/2025', 'Compte personnel', 'Ordine', 'Transferts internes', 'Transfert', -800, 'Non'), r('D', '01/05/2025', 'Compte personnel', 'Maglie Demo', 'Transport / voyages', 'Carburant', -50), r('E', '01/05/2025', 'Compte personnel', 'ESSO', 'Transport / voyages', 'Carburant', -50)]);
+  a.deepEqual(x.lignes.map(l => l.motif), ['joint', '', '', 'carburant', '']); a.equal(x.lignes[2].nature, 'transfert'); a.equal(x.netFichier, 90000); a.deepEqual(x.lignes[3].pour, []);
+  const ops = N.appliquer(N.rapprocher([], x.lignes, 'hist'), 'h', 'hist', T); x.lignes[0].montant = -1; a.deepEqual(N.rapprocher(ops, x.lignes, 'hist').map(p => p.etat), ['conflit', 'connu', 'connu', 'connu', 'connu']);
+});
+test('sauvegarde chiffrée', async () => { const t = await N.chiffrer({ x: 'secret' }, 'mot de passe'); a.ok(!t.includes('secret')); a.deepEqual(await N.dechiffrer(t, 'mot de passe'), { x: 'secret' }); await a.rejects(N.dechiffrer(t, 'faux')); });
+test('CSV protégé contre les formules', () => a.match(N.versCSV([op({ marchand: '=1+1' })], {}), /;?'=1\+1/));
+test('historique : une entrée comptée en revenu le reste', () => {
+  const H = ['ID historique', 'Date comptable', 'Source', 'Libellé', 'Catégorie harmonisée', 'Montant signé (€)', 'Revenu / autre entrée (€)', 'Sortie nette (€)'];
+  const x = N.lignesHistorique([H, ['A', '01/05/2026', 'Compte', 'X', 'Remboursements', 10, 10, 0], ['B', '01/05/2026', 'Compte', 'Y', 'Remboursements', 10, 0, -10]]);
+  a.deepEqual(x.lignes.map(l => l.nature), ['revenu', 'remboursement']);
+});
+test('compte et moyen déduits du relevé, dédoublonnage par relevé', () => {
+  const r = banque('Data;Descrizione;Importo\n10/03/2026;Bonifico a favore di Demo;-40,00\n10/03/2026;Bar Demo;-3,00\n'); a.deepEqual(r.lignes.map(l => [l.compte, l.moyen]), [['perso', 'virement'], ['perso', 'cb']]);
+  const p = N.rapprocher([op({ montant: -4000, moyen: 'virement' })], r.lignes, 'banque'); a.equal(p[0].etat, 'rapproche'); a.equal(p[0].incertain, false);
+  const q = N.appliquer(N.rapprocher([op({ montant: -300, compte: 'joint' })], r.lignes, 'banque'), 'l', 'banque', T)[1]; a.deepEqual([q.compte, q.moyen, q.releve], ['perso', 'cb', 'perso']);
+});
+test('conversion des premières versions', () => {
+  const c = (compte, x = {}) => { const { moyen, ...o } = op({ compte, ...x }), m = N.migrer(o); a.equal(N.migrer(m), m); return [m.compte, m.moyen, m.releve]; };
+  a.deepEqual(c('especes'), ['perso', 'especes', undefined]); a.deepEqual(c('prepayee', { empreintes: [{}] }), ['perso', 'prepayee', 'prepayee']); a.deepEqual(c('joint', { empreintes: [{}] }), ['joint', 'cb', 'joint']); a.deepEqual(c('virement', { empreintes: [{}] }), ['perso', 'virement', 'perso']);
+  a.deepEqual(N.migrer({ ...op({}), pour: undefined, personne: 'Famille' }, { famille: ['moi', 'x'] }).pour, ['moi', 'x']);
+  a.equal(N.migrer({ ...op({ cat: 'Beauté / vêtements' }), pour: undefined }).motif, 'separer');
+});
+test('pour qui : parts égales au centime, sans perte', () => {
+  for (const e of [1000, 1001, -1001, 2]) a.equal(['a', 'b', 'c'].reduce((s, p) => s + N.part(e, ['a', 'b', 'c'], p), 0), e);
+  const l = [op({ montant: -6000, cat: 'Sorties', pour: ['enfant1', 'enfant2'] }), op({ montant: -2500, cat: 'Santé', pour: ['enfant2'], compte: 'partenaire' }), op({ montant: -900 })], v = { vue: 'personne', pers: 'enfant2', J: new Map() };
+  a.deepEqual([...N.ventiler(l, 'cat', v)], [['Sorties', 3000], ['Santé', 2500]]); a.equal(N.bilan(l, v).net, 5500); a.equal(N.ventiler(l, 'pour', V).get('Non précisé'), 900);
+});
+test('vues perso, famille, conjoint / moi', () => {
+  const T4 = ['moi', 'conjoint', 'enfant1', 'enfant2'], l = [op({ montant: -100, pour: ['moi'] }), op({ montant: -200, pour: T4 }), op({ montant: -400, pour: T4, compte: 'partenaire' }), op({ montant: -800, pour: ['conjoint'], compte: 'partenaire' }),
+    op({ montant: -1600, pour: T4, compte: 'joint', empreintes: [{}] }), op({ montant: -3000, nature: 'contribution' }), op({ montant: -500, nature: 'contribution', compte: 'partenaire' }), op({ montant: -7 })], J = N.moisJoint(l), n = vue => N.bilan(l, { vue, J }).net;
+  a.equal(n('moi'), 100); a.equal(n('famille'), 3200); a.equal(n('nous'), 2200); a.equal(n('tout'), 3107);
+  a.deepEqual(N.etatFamille(l), { moi: { direct: 200, verse: 3000 }, conjoint: { direct: 400, verse: 500 }, joint: 1600 });
+});
+test('versements reliés entre relevés, dépense du conjoint jamais rapprochée', () => {
+  const j = banque('Data;Descrizione;Importo\n11/03/2026;Bonifico a vostro favore;800,00\n12/03/2026;Bonifico a vostro favore;300,00\n', 'joint').lignes; N.versements(j, [op({ montant: -80000, nature: 'contribution' })]); a.deepEqual(j.map(l => [l.nature, l.motif]), [['transfert', ''], ['revenu', 'credit']]);
+  const p = banque('Data;Descrizione;Importo\n10/03/2026;Ordine permanente di bonifico;-800,00\n').lignes; N.versements(p, [op({ compte: 'joint', nature: 'transfert', montant: 80000 })]); a.equal(p[0].nature, 'contribution');
+  a.equal(N.rapprocher([op({ montant: -250, compte: 'partenaire' })], banque(CSV).lignes, 'banque')[0].etat, 'nouveau');
+});
+test('une recharge de même montant n\'est pas un versement au compte joint', () => {
+  const o = (id, x) => ({ ...op({ moyen: 'virement', nature: 'transfert', type: '', ...x }) }), l = [];
+  for (const m of ['01', '02', '03']) l.push(o(0, { date: `2026-${m}-10`, montant: -20000, marchand: 'Ordine permanente' }), o(0, { date: `2026-${m}-11`, montant: 20000, compte: 'joint' }));
+  l.unshift(o(0, { date: '2026-01-09', montant: -20000, marchand: 'Ricarica carta' })); l.push(o(0, { date: '2026-04-10', montant: -20000, marchand: 'Ordine permanente' }));
+  N.controler(l); a.deepEqual(l.filter(x => x.compte === 'perso').map(x => x.nature), ['transfert', 'contribution', 'contribution', 'contribution', 'contribution']);
+});
+test('mêmes mois entre plusieurs années', () => {
+  const l = ['2025-01-05', '2025-02-05', '2025-03-20', '2026-01-05', '2026-03-05', '2027-03-02', '2027-01-09'].map(date => op({ date }));
+  a.deepEqual(N.memesMois(l, [2025, 2026, 2027], '2027-03-10'), { '01': '31', '03': '10' }); a.deepEqual(l.filter(o => N.dansMois(o, N.memesMois(l, [2025, 2026, 2027], '2027-03-10'))).map(o => o.date.slice(0, 7)), ['2025-01', '2026-01', '2026-03', '2027-03', '2027-01']);
+});
+test('couple : seulement les achats à deux, en entier', () => {
+  const l = [op({ montant: -5000, pour: ['conjoint', 'moi'] }), op({ montant: -900, pour: ['moi'] }), op({ montant: -800, pour: ['moi', 'conjoint', 'enfant1'] })], n = pers => N.bilan(l, { vue: 'personne', pers, J: new Map() }).net;
+  a.equal(n('couple'), 5000); a.equal(n('conjoint'), 2500 + 267); a.equal(N.familiale(l[0]), true);
+});
+const pr = o => ({ id: 'p1', nom: 'Claude', montant: 2200, nature: 'depense', cat: 'A', pour: [], compte: 'perso', freq: 'mensuel', debut: '2026-01-15', ...o });
+test('échéances : sans fin, période, fin de mois, unique, arrêt', () => {
+  a.equal(N.echeances(pr(), '2027-01-01', '2027-12-31').length, 12); a.deepEqual(N.echeances(pr({ debut: '2027-09-16', fin: '2027-12-31' }), '2027-01-01', '2028-12-31'), ['2027-09-16', '2027-10-16', '2027-11-16', '2027-12-16']);
+  a.deepEqual(N.echeances(pr({ debut: '2027-01-31' }), '2027-01-01', '2027-03-31'), ['2027-01-31', '2027-02-28', '2027-03-31']); a.equal(N.echeances(pr({ freq: 'unique' }), '2026-01-01', '2028-01-01').length, 1); a.equal(N.echeances(pr({ freq: 'annuel' }), '2026-01-01', '2028-02-01').length, 3); a.equal(N.echeances(pr({ arret: '2026-03-01' }), '2026-01-01', '2028-01-01').length, 2);
+});
+test('une échéance payée n\'est plus à venir, un seul paiement par échéance', () => {
+  const l = [op({ marchand: 'CLAUDE AI SUBSCRIPTION', montant: -2200, date: '2026-03-16' }), op({ marchand: 'Boulangerie', montant: -2200, date: '2026-04-15', cat: 'B' }), op({ marchand: 'PayPal', montant: -2200, date: '2026-05-14' })], s = N.suivre([pr()], l, '2026-03-01', '2026-06-30');
+  a.deepEqual(s.map(e => !!e.op), [true, false, true, false]);
+  a.equal(N.suivre([pr(), pr({ id: 'p2' })], l.slice(0, 1), '2026-03-01', '2026-03-31').filter(e => e.op).length, 1);
+});
+test('alertes : prix changé, paiement après arrêt ; propositions mensuelles et annuelles', () => {
+  const l = [op({ marchand: 'Claude', montant: -2500, date: '2026-03-15' })]; a.equal(N.alertes([pr()], l, '2026-03-20')[0].type, 'prix'); a.equal(N.alertes([pr({ prixVu: '2026-03-15' })], l, '2026-03-20').length, 0); a.equal(N.alertes([pr({ arret: '2026-03-01' })], l, '2026-03-20')[0].type, 'arrete');
+  const o = ['01', '02', '03', '04'].map(m => op({ marchand: 'Palestra', montant: -3000, date: `2026-${m}-02` })).concat(op({ marchand: 'Assicurazione', montant: -20000, date: '2025-04-01' }), op({ marchand: 'Assicurazione', montant: -21000, date: '2026-04-03' }));
+  a.deepEqual(N.proposer([], o).map(r => [r.nom, r.freq]), [['Palestra', 'mensuel'], ['Assicurazione', 'annuel']]); a.equal(N.proposer([pr({ nom: 'palestra' })], o).length, 1);
+});
+test('paiement programmé confirmé puis débité d\'un autre montant : signalé', () => {
+  const p = N.rapprocher([op({ marchand: 'Bar Rossi', montant: -300, prevu: 'p1', date: '2026-03-10' })], banque(CSV).lignes, 'banque'); a.ok(p[0].voisin); a.ok(!p[2].voisin);
+});
+test('fiche catégorie : payeurs et destinataires se croisent, totaux cohérents', () => {
+  const l = [op({ montant: -9000, cat: 'A', pour: ['moi', 'conjoint', 'enfant2'] }), op({ montant: -2000, cat: 'A', pour: ['enfant2'], compte: 'partenaire' }), op({ montant: 500, nature: 'remboursement', cat: 'A', pour: ['enfant2'] }), op({ montant: -700, cat: 'A', pour: [] }), op({ montant: -4000, cat: 'B', pour: ['enfant2'] }), op({ montant: -8000, nature: 'contribution', cat: '' })];
+  const som = f => N.croiser(l, f).reduce((s, o) => s + N.effet(o, N.vueCroisee(f)), 0), S = m => [...m.values()].reduce((a, b) => a + b, 0), f = { cat: 'A' };
+  a.equal(som(f), 11200); a.equal(som({ ...f, qui: 'enfant2' }), 1500); a.equal(som({ ...f, qui: 'enfant2', rep: true }), 4500); a.equal(som({ ...f, qui: 'enfant2', rep: true, compte: 'perso' }), 2500); a.equal(som({ ...f, qui: 'Non précisé', rep: true }), 700);
+  for (const axe of ['compte', 'pour', 'ensemble', 'marchand']) a.equal(S(N.ventiler(N.croiser(l, f), axe, N.vueCroisee(f))), 11200);
+  a.equal(N.croiser(l, { ...f, compte: 'perso' }, 'compte').length, 4);
+});
+test('libellés bancaires : nom lisible, date réelle, réimport nul', () => {
+  const P = 'PAGAMENTO POS · EFFETTUATO IL 26/09/2026 ALLE ORE 17:54 MEDIANTE LA CARTA 1111 XXXX XXXX XX22 PRESSO ESSELUNGA ON LINE';
+  for (const [l, n] of [[P, 'ESSELUNGA ON LINE'], ['PAGAMENTO TRAMITE POS · BAR LUNA VIA ROMA 18 30/09-14:20 - Carta n.1111 XXXX', 'BAR LUNA VIA ROMA 18'], ['BONIFICO DA VOI DISPOSTO · 123 02X9 Bonifico da Voi disposto a favore di: Rossi Mario Causale affitto', 'Rossi Mario'], ['Bonifico a Vostro favore disposto da: MITT.: DITTA BIANCHI COD. DISP.: 12', 'DITTA BIANCHI'], ['Pagamento ADUE COD. DISP.: 123 NOME: PayPal Europe S.a.r.l. MANDATO: 4', 'PayPal Europe S.a.r.l.'], ['SDD CORE: 9T9999M99 ENERGIA S P A', 'ENERGIA S P A'], ['pagamento con carta - carta*999 visa digit-12:30-esselunga centro', 'esselunga centro'], ['PAGAMENTO POS CARTA VISA*9999-10:15-LEROY MERLIN', 'LEROY MERLIN'], ['BAR LUNA VIA ROMA 18 30/09-14:20 - Carta n.1111 · PAGAMENTO TRAMITE POS', 'BAR LUNA VIA ROMA 18'], ['EFFETTUATO IL 26/09/2026 PRESSO ESSELUNGA · PAGAMENTO POS', 'ESSELUNGA'], ['Bar Rossi', 'Bar Rossi'], ['Ricarica Carta Prepagata', 'Ricarica Carta Prepagata']]) a.equal(N.nomLisible(l), n);
+  a.equal(N.dateAchat(P, '2026-10-01'), '2026-09-26'); a.equal(N.dateAchat('X 30/12-14:20', '2027-01-02'), '2026-12-30'); a.equal(N.dateAchat('X 10/03-14:20', '2026-10-01'), '2026-10-01');
+  const L = [['Data', 'Causale', 'Descrizione', 'Importo'], ['01/10/2026', ...P.split(' · '), -50]], lire = () => N.lignesBanque(L, N.reperer(L), 'perso', {}, false).lignes, l = lire();
+  a.equal(l[0].date, '2026-09-26'); const o = N.appliquer(N.rapprocher([], l, 'banque'), 'x', 'banque', T); a.equal(o[0].compta, undefined); a.equal(N.rapprocher(o, lire(), 'banque')[0].etat, 'connu');
+  a.equal(N.rapprocher([op({ montant: -5000, date: '2026-09-25', marchand: 'Esselunga' })], l, 'banque')[0].etat, 'rapproche');
+});
+test('habitudes : un commerçant toujours classé pareil est reconnu, pas les cas douteux', () => {
+  const x = (marchand, cat, o) => op({ marchand, cat, pour: ['moi'], aVerifier: false, ...o }), r = N.habitudes([x('Bar Luna', 'R'), x('BAR LUNA', 'R'), x('Negozio', 'A'), x('Negozio', 'B'), x('Unico', 'A'), x('Dubbio', 'C', { aVerifier: true }), x('Dubbio', 'C', { aVerifier: true })]);
+  a.deepEqual(r, { 'bar luna': { cat: 'R', sous: '', pour: ['moi'] } });
+});
+test('couverture : mois manquants et douteux par compte', () => {
+  const e = (r, date, f) => ({ ...op({ date }), releve: r, empreintes: [{ cle: f || `${r}|${date}|1|x|1`, date }] }), c = N.couverture([e('perso', '2026-01-30', 'hist|1'), e('perso', '2026-02-10'), e('perso', '2026-04-30'), e('paypal', '2026-02-03'), op({ date: '2026-03-04' })], '2026-05-09'), k = i => c.comptes.find(x => x.id === i);
+  a.deepEqual(c.mois, ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05']); a.deepEqual(k('perso').manquants, ['2026-03', '2026-05']); a.deepEqual(k('perso').douteux, ['2026-02']); a.deepEqual(N.suites(k('paypal').manquants), [['2026-03', '2026-05']]); a.equal(k('joint').premier, null);
+});
+test('colonne des descriptions trouvée même avec un titre inconnu', () => {
+  const x = (h, r) => N.reperer([h, r, r]).libelles, r = ['01/10/2026', '02/10/2026', 'pagamento con carta - esselunga', '-12,00', 'EUR', 'ok'];
+  a.deepEqual(x(['Data contabile', 'Data valuta', 'Causale / Descrizione', 'Importo', 'Divisa', 'Stato'], r), [2]);
+  a.deepEqual(x(['Data contabile', 'Data valuta', 'Note bancarie', 'Importo', 'Divisa', 'Stato'], r), [2]);
+  a.deepEqual(x(['Data contabile', 'Data valuta', '', 'Importo', 'Divisa', 'Stato'], r), [2]);
+  a.equal(N.nomLisible('BON.DA ROSSI MARIO PAGAMENTO SPESE NR. BONIFICO SEPA: 12'), 'ROSSI MARIO PAGAMENTO SPESE'); a.equal(N.nomLisible('addebito diretto sdd - sdd core: ab9c energia italia srl'), 'energia italia srl');
+});
+test('paiement en attente : relié à son écriture définitive, jamais compté deux fois', () => {
+  const lire = (...r) => N.lignesBanque([['Data', 'Data valuta', 'Causale', 'Importo'], ...r], { ligne: 0, date: 0, montant: 3, libelles: [2] }, 'joint', {}, false).lignes;
+  const att = ['21/12/2026', '', 'pagamento con carta - carta **999-esselunga online it -da contab', '-171,20'], def = ['23/12/2026', '', 'pagamento con carta - carta*999 visa digit-18:44-esselunga online it', '-171,20'];
+  const o = N.appliquer(N.rapprocher([], lire(att), 'banque'), 'a', 'banque', T); a.equal(o[0].marchand, 'esselunga online it'); a.equal(N.rapprocher(o, lire(att), 'banque')[0].etat, 'connu');
+  const p = N.rapprocher(o, lire(def), 'banque'); a.equal(p[0].etat, 'rapproche'); const o2 = N.appliquer(p, 'b', 'banque', T); a.equal(o2[0].id, o[0].id); a.equal(N.rapprocher(o2, lire(def), 'banque')[0].etat, 'connu');
+  a.equal(N.rapprocher(o2, lire(['24/12/2026', '', def[2], '-171,20']), 'banque')[0].etat, 'nouveau');
+  a.equal(N.nomLisible('pagamento internet - carta*999 visa -19:11-www.prova.it - abbonamen milano'), 'www.prova.it - abbonamen milano');
+});
+test('PayPal : nom du commerçant seul, réuni avec la ligne de la carte', () => {
+  const L = [['Data', 'Nome', 'Tipo', 'Valuta', 'Lordo'], ['04/01/2026', 'Prova Ireland Limited', 'Pagamento preautorizzato utenza', 'EUR', '-23,00'], ['05/01/2026', '', 'Bonifico bancario sul conto PayPal', 'EUR', '23,00']], l = N.lignesBanque(L, N.reperer(L), 'paypal', {}, false).lignes;
+  a.deepEqual(l.map(x => [x.marchand, x.nature]), [['Prova Ireland Limited', 'depense'], ['Bonifico bancario sul conto PayPal', 'transfert']]);
+  const carte = { ...op({ marchand: 'PAYPAL *PROVA', montant: -2300, date: '2026-01-05' }), releve: 'prepayee', moyen: 'prepayee', empreintes: [{ cle: 'prepayee|2026-01-05|-2300|paypal *prova|1', date: '2026-01-05', montant: -2300, format: 'banque' }] }, p = N.rapprocher([carte], l, 'banque');
+  a.equal(p[0].etat, 'rapproche'); a.equal(N.appliquer(p, 'x', 'banque', T)[0].marchand, 'Prova Ireland Limited');
+});
+test('PayPal complète les débits sans rien ajouter, et s\'annule proprement', () => {
+  const debit = (id, date, montant, marchand = 'Pagamento ADUE PayPal Europe', o) => ({ ...op({ marchand, montant, date }), id, cat: '', pour: [], aVerifier: true, releve: 'perso', moyen: 'virement', lot: 'b', bruts: [], empreintes: [{ cle: `perso|${date}|${montant}|x|${id}`, date, montant, lot: 'b', format: 'banque' }], ...o });
+  const ops = [debit('a', '2026-01-12', -2099), debit('b', '2026-01-09', -5500), debit('c', '2026-01-12', -700, 'Bar Rossi'), debit('d', '2026-01-10', -1500, 'PAYPAL *PROVA', { cat: 'Z', aVerifier: false, motif: '' })];
+  const L = [['Data', 'Nome', 'Tipo', 'Valuta', 'Lordo'], ['04/01/2026', 'Musica AB', 'Pagamento', 'EUR', '-20,99'], ['04/01/2026', '', 'Bonifico bancario sul conto PayPal', 'EUR', '20,99'], ['08/01/2026', 'Salute spa', 'Pagamento', 'EUR', '-55,00'], ['10/01/2026', 'Altro negozio', 'Pagamento', 'EUR', '-7,00'], ['09/01/2026', 'Prova srl', 'Pagamento', 'EUR', '-15,00']];
+  const lire = () => N.lignesBanque(L, N.reperer(L), 'paypal', { 'musica ab': { cat: 'A', sous: '', pour: ['moi'] } }, false).lignes, p = N.completer(ops, lire());
+  a.deepEqual(p.map(x => x.etat), ['rapproche', 'interne', 'rapproche', 'sans', 'rapproche']);
+  const y = N.appliquer(p, 'pp', 'banque', T), M = new Map(y.map(o => [o.id, o])), apres = ops.map(o => M.get(o.id) || o); a.equal(y.length, 3);
+  a.deepEqual([M.get('a').marchand, M.get('a').cat, M.get('a').pour, M.get('a').aVerifier], ['Musica AB', 'A', ['moi'], false]); a.equal(M.get('d').cat, 'Z');
+  const s = l => l.reduce((t, o) => t + o.montant, 0); a.equal(s(apres), s(ops));
+  a.deepEqual(N.completer(apres, lire()).map(x => x.etat), ['connu', 'interne', 'connu', 'sans', 'connu']);
+  M.get('b').cat = 'Corrigé'; const r = N.annulerLot(apres, 'pp', T); a.equal(r.supprimer.length, 0); const R = new Map(r.modifier.map(o => [o.id, o]));
+  a.deepEqual([R.get('a').marchand, R.get('a').cat, R.get('a').aVerifier, R.get('a').empreintes.length], ['Pagamento ADUE PayPal Europe', '', true, 1]); a.equal(R.get('b').cat, 'Corrigé');
+});
+test('PayPal : virements vers la banque et autorisations ignorés, pas les paiements préautorisés', () => {
+  const L = [['Data', 'Nome', 'Tipo', 'Valuta', 'Lordo'], ['04/01/2026', '', "Trasferimento avviato dall'utente", 'EUR', '-122,00'], ['04/01/2026', 'Prova spa', 'Autorizzazione generale', 'EUR', '-9,00'], ['04/01/2026', 'Prova spa', 'Pagamento preautorizzato utenza', 'EUR', '-9,00']];
+  a.deepEqual(N.completer([], N.lignesBanque(L, N.reperer(L), 'paypal', {}, false).lignes).map(x => x.etat), ['interne', 'interne', 'sans']);
+});
+test('recherche : un nombre cherche un montant, un texte cherche partout', () => {
+  const l = [op({ montant: -13200, marchand: 'Salute' }), op({ montant: -15000, marchand: 'RIF 41321726' }), op({ montant: -13250, marchand: 'Altro' })], r = q => N.chercher(l, q).map(o => o.montant);
+  a.deepEqual(r('132'), [-13200, -13250]); a.deepEqual(r('132,00'), [-13200]); a.deepEqual(r('132.50'), [-13250]); a.deepEqual(r('-132,5 €'), [-13250]); a.deepEqual(r('41321726'), [-15000]); a.deepEqual(r('salu'), [-13200]); a.equal(r('').length, 3);
+  a.equal(N.nomLisible('PAGAMENTO TRAMITE POS · LA CICLO PROVA VIA PE16/10-13:20 - Carta n.1'), 'LA CICLO PROVA VIA PE'); a.equal(N.dateAchat('X VIA PE16/10-13:20', '2026-10-19'), '2026-10-16'); a.equal(N.nomLisible('VS.DISP. RIF. MBAT123/456 FAVORE ROSSI MARIO'), 'ROSSI MARIO');
+});
+test('mauvaise carte : lignes déjà présentes ailleurs signalées, annulation complète même après PayPal', () => {
+  const lire = (rel, l) => N.lignesBanque([['Data', 'Descrizione', 'Importo'], ...l], { ligne: 0, date: 0, montant: 2, libelles: [1] }, rel, {}, false).lignes, imp = (ops, rel, l, lot) => N.appliquer(N.rapprocher(ops, lire(rel, l), 'banque'), lot, 'banque', T);
+  const A = [['01/10/2026', 'Bar Luna Via Roma', -12], ['02/10/2026', 'PAYPAL *PROVA', -9]], B = [['03/10/2026', 'BAR LUNA', -12], ['04/10/2026', 'PAYPAL *PROVA', -9], ['04/10/2026', 'Unico', -5]];
+  const perso = imp([], 'perso', A, 'a'), plan = N.rapprocher(perso, lire('prepayee', B), 'banque'); a.ok(plan.every(p => p.etat === 'nouveau')); a.equal(N.ailleurs(plan, perso).length, 2);
+  let tous = [...perso, ...N.appliquer(plan, 'b', 'banque', T)]; const y = N.appliquer(N.completer(tous, lire('paypal', [['04/10/2026', 'Prova srl', -9]])), 'pp', 'banque', T); a.equal(y.length, 1); a.equal(y[0].lot, 'b'); tous = tous.map(o => y.find(x => x.id === o.id) || o);
+  const r = N.annulerLot(tous, 'b', T); a.equal(r.supprimer.length, 3); a.equal(r.modifier.length, 0);
+});
+test('une opération déjà nommée par PayPal reste reconnue dans le relevé de la carte', () => {
+  const h = { ...op({ marchand: 'PAYPAL *PROVA', montant: -2300, date: '2026-01-05' }), releve: 'prepayee', moyen: 'prepayee', empreintes: [{ cle: 'hist|1', date: '2026-01-05', montant: -2300, format: 'hist' }] }, lire = (rel, m) => N.lignesBanque([['Data', 'Descrizione', 'Importo'], ['05/01/2026', m, -23]], { ligne: 0, date: 0, montant: 2, libelles: [1] }, rel, {}, false).lignes;
+  const [x] = N.appliquer(N.completer([h], lire('paypal', 'Prova Ireland')), 'pp', 'banque', T), p = N.rapprocher([x], lire('prepayee', 'PAYPAL *PROVA'), 'banque'); a.equal(p[0].etat, 'rapproche');
+  const [z] = N.appliquer(p, 'c', 'banque', T); a.equal(z.marchand, 'Prova Ireland'); a.equal(N.rapprocher([z], lire('prepayee', 'PAYPAL *PROVA'), 'banque')[0].etat, 'connu');
+});
+test('contrôle des doublons : classeur non confirmé par la banque, puis réunion', () => {
+  const e = (cle, date, lot) => ({ cle, date, montant: -4000, format: cle.split('|')[0] === 'hist' ? 'hist' : 'banque', lot }), H = (id, date, m, ...x) => ({ ...op({ marchand: 'Negozio', montant: m, date }), id, compte: 'perso', moyen: 'cb', releve: 'perso', empreintes: x });
+  const l = [H('h1', '2026-02-01', -4000, e('hist|1', '2026-02-01', 'h')), H('b1', '2026-02-20', -4000, e('perso|1', '2026-02-20', 'b')), H('h2', '2026-03-01', -777, e('hist|2', '2026-03-01', 'h')), H('ok', '2026-01-01', -500, e('hist|3', '2026-01-01', 'h'), e('perso|3', '2026-01-01', 'b')), H('b2', '2026-06-01', -900, e('perso|4', '2026-06-01', 'b')), H('h3', '2025-05-01', -900, e('hist|5', '2025-05-01', 'h'))];
+  const r = N.nonConfirmees(l); a.deepEqual(r.map(x => [x.o.id, x.b?.id || null]), [['h1', 'b1'], ['h2', null]]);
+  const u = N.reunir(l[0], l[1], T), n = [u, ...l.slice(2)]; a.deepEqual(N.nonConfirmees(n).map(x => x.o.id), ['h2']);
+  const z = N.annulerLot(n, 'b', T); a.ok(z.modifier.some(o => o.id === 'h1' && o.empreintes.length === 1)); a.ok(!z.supprimer.includes('h1'));
+});
+test('texte de la banque : causale lisible, relevé avant classeur, PayPal ignoré', () => {
+  const H = { 'ID historique': 'x', 'Libellé': 'Bonifico', 'Détail original': '06.01.25 05.01.25  1.092,93  Bonifico a favore di: PROVA NOTPROVIDED 123456789012 lezioni' };
+  a.equal(N.texteBanque({ bruts: [{ donnees: H }] }), 'Bonifico a favore di: PROVA lezioni');
+  const o = { ...op({ marchand: 'Prova' }), empreintes: [{ cle: 'perso|1', lot: 'b' }, { cle: 'paypal|1', lot: 'p' }], bruts: [{ lot: 'h', donnees: H }, { lot: 'b', donnees: { Data: 46378, Descrizione: 'Bonifico', Importo: -80, 'Descrizione estesa': 'Bonifico a: PROVA causale seduta psi', Valuta: 'Euro' } }, { lot: 'p', donnees: { Nome: 'Altro nome' } }] };
+  a.equal(N.texteBanque(o), 'Bonifico a: PROVA causale seduta psi'); a.equal(N.chercher([o], 'seduta').length, 1); a.equal(N.texteBanque(op({})), '');
+});
+test('texte de la banque : codes techniques retirés, causale gardée', () => {
+  a.equal(N.texteBanque({ bruts: [{ donnees: { D: 'COD. DISP.: 0123456789012345 CASH 02INTER20251203ABCD1234567890 per la cena Bonifico disposto da: MITT.: PROVA BENEF.: Io BIC. ORD.: ABCDITMM' } }] }), 'per la cena Bonifico disposto da: MITT.: PROVA BENEF.: Io');
+});
+test('carburant à tort : étiquette retirée, catégorie proposée, choix déjà faits gardés', () => {
+  const T1 = 'Transport / voyages', m = (marchand, x = {}) => ({ ...op({ marchand }), id: marchand, type: 'Carburant', cat: T1, sous: '', pour: [], aVerifier: true, motif: 'carburant', ...x });
+  const y = N.corrigerCarburant([m('PIZZERIA PROVA'), m('NEGOZIO PROVA'), m('ESSO123ROC'), m('LIBRERIA FATTA', { cat: 'Cadeaux', aVerifier: false, motif: '' }), m('REGOLA PROVA'), m('ENI STAZIONE', { motif: '', aVerifier: false })], { [N.cleMarchand('REGOLA PROVA')]: { cat: 'Sport', sous: '', pour: ['moi'] } }, T);
+  a.deepEqual(y.map(o => [o.id, o.type, o.cat, o.aVerifier]), [['PIZZERIA PROVA', '', 'Restaurants et cafés', true], ['NEGOZIO PROVA', '', '', true], ['ESSO123ROC', 'Carburant', T1, false], ['LIBRERIA FATTA', '', 'Cadeaux', false], ['REGOLA PROVA', '', 'Sport', false]]);
+  a.deepEqual(y[4].pour, ['moi']); a.ok(y.every(o => o.motif === ''));
+});

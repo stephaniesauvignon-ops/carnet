@@ -1,0 +1,650 @@
+// Logique pure : aucun accès à l'écran ni au stockage. Montants en centimes entiers, signés.
+// Axes indépendants : qui paie (compte), comment (moyen), pour qui (pour : liste de personnes), quel type d'achat (cat).
+export const COMPTES = [{ id: 'perso', nom: 'Mon compte' }, { id: 'joint', nom: 'Compte joint' }, { id: 'partenaire', nom: 'Compte du conjoint' }];
+export const MEMBRES = [{ id: 'moi', nom: 'Moi' }, { id: 'conjoint', nom: 'Conjoint' }, { id: 'enfant1', nom: 'Enfant 1' }, { id: 'enfant2', nom: 'Enfant 2' }];
+export const MOYENS = [{ id: 'cb', nom: 'CB' }, { id: 'prepayee', nom: 'CB prépayée' }, { id: 'especes', nom: 'Espèces' }, { id: 'virement', nom: 'Virement / prélèvement' }, { id: 'paypal', nom: 'PayPal' }];
+export const RELEVES = ['perso', 'prepayee', 'paypal', 'joint'];
+/** Relevé sur lequel l'opération figure (ou figurera) : sert au dédoublonnage. */
+export const releve = o => o.releve || (o.moyen === 'prepayee' || o.moyen === 'paypal' ? o.moyen : o.compte);
+const VIREMENT = /bonifico|ordine permanente|\badue\b|addebito diretto|\bsdd\b|\brid\b|domiciliazion|vs\.? ?disp/;
+export const moyenDe = (rel, libelle) => /paypal/i.test(libelle) || rel === 'paypal' ? 'paypal' : rel === 'prepayee' ? 'prepayee' : VIREMENT.test(sansAccent(libelle)) ? 'virement' : 'cb';
+/** Convertit une opération des versions précédentes. dico : nom de personne → identifiants. */
+export function migrer(o, dico = {}) {
+  if (o.moyen && o.pour) return o;
+  const a = o.compte, r = a === 'virement' ? 'perso' : a, imp = o.empreintes?.length, { personne, ...n } = o;
+  if (!o.moyen) Object.assign(n, { compte: a === 'joint' ? 'joint' : 'perso', moyen: a === 'virement' || a === 'especes' ? a : imp || a !== 'perso' ? moyenDe(r, imp ? o.marchand : '') : 'cb' }, imp && RELEVES.includes(r) ? { releve: r } : {});
+  n.pour = o.pour || [...(dico[sansAccent(personne)] || [])];
+  if (n.nature === 'depense' && !n.aVerifier) preciser(n, n.pour.length ? '' : n.bruts?.[0]?.donnees?.['Personne / affectation']);
+  return n;
+}
+const preciser = (o, personne) => {
+  if (o.cat === 'Beauté / vêtements') { if (/vetement/.test(sansAccent(o.type))) o.cat = 'Vêtements'; else if (/beaute|coiff/.test(sansAccent(o.type))) o.cat = 'Beauté / soins'; else { o.aVerifier = true; o.motif = 'separer'; } }
+  if (!o.motif && /enfant/.test(sansAccent(personne))) { o.aVerifier = true; o.motif = 'enfant'; }
+};
+export const NATURES = {
+  depense: 'Dépense', remboursement: 'Remboursement', revenu: 'Revenu', transfert: 'Transfert entre comptes',
+  contribution: 'Versement au compte joint', retrait: "Retrait d'espèces" };
+export const CATEGORIES = [
+  ['Alimentation', 'panier', ['Supermarché', 'Marché', 'Boulangerie']],
+  ['Restaurants et cafés', 'couverts', ['Restaurant', 'Déjeuner de travail', 'Café / pause', 'Livraison']],
+  ['Santé', 'sante', ['Pharmacie', 'Visites / soins', 'Dentiste', 'Lunettes']],
+  ['Enfants / école', 'cartable', ['Frais scolaires', 'Livres / fournitures', 'Cours / soutien'], 'École / formation'],
+  ['Vêtements', 'cintre', ['Vêtements', 'Chaussures']], ['Beauté / soins', 'ciseaux', ['Coiffeur', 'Produits', 'Soins']],
+  ['Sorties', 'ticket', ['Cinéma / spectacle', 'Visite', 'Soirée']], ['Loisirs', 'livre', ['Livres', 'Jeux', 'Matériel']], ['Sport', 'sport', ['Abonnement', 'Équipement']],
+  ['Transport / voyages', 'train', ['Transports publics', 'Carburant', 'Péage / parking', 'Train / avion', 'Hébergement']],
+  ['Maison / achats', 'maison', []], ['Maison / factures', 'facture', ['Énergie / télécom', 'Aide ménagère', 'Copropriété']],
+  ['Abonnements numériques', 'ecran', []], ['Argent de poche', 'billet', []], ['Cadeaux', 'cadeau', []], ['Animaux', 'patte', []],
+  ['Achats en ligne / Amazon', 'colis', []], ['Dons / associations', 'coeur', []], ['Impôts', 'balance', []], ['Frais bancaires', 'carte', []]
+].map(([id, ico, subs, nom = id]) => ({ id, nom, ico, subs }));
+export const CONTEXTES = ['Quotidien', 'Travail', 'Voyage'];
+
+export const sansAccent = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+export const nouvelId = () => Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+/** Montant italien, français ou anglais → centimes, ou null. Un nombre (cellule Excel) est pris tel quel. */
+export function lireMontant(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 100) : null;
+  let s = String(v ?? '').replace(/[€\s\u00a0\u202f']|EUR/gi, '').replace(/[−–]/g, '-');
+  if (!s) return null;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  if (/^-|-$/.test(s)) neg = true;
+  s = s.replace(/^[+-]|[+-]$/g, '');
+  if (!/^\d*(?:[.,]\d+)*[.,]?$/.test(s) || !/\d/.test(s)) return null;
+  const v1 = s.lastIndexOf(','), p1 = s.lastIndexOf('.');
+  if (v1 >= 0 && p1 >= 0) s = v1 > p1 ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (v1 >= 0) s = s.split(',').length > 2 ? s.replace(/,/g, '') : s.replace(',', '.');
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // 1.234 = mille deux cent trente-quatre
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) * (neg ? -1 : 1) : null;
+}
+export function lireDate(v) {
+  let a, m, j;
+  if (typeof v === 'number') {
+    if (v < 20000 || v > 80000) return null;
+    return new Date(Math.round((Math.floor(v) - 25569) * 864e5)).toISOString().slice(0, 10);
+  }
+  const s = String(v ?? '').trim();
+  let r = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (r) [, a, m, j] = r.map(Number);
+  else if ((r = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/))) { [, j, m, a] = r.map(Number); if (a < 100) a += 2000; }
+  else return null;
+  const d = new Date(Date.UTC(a, m - 1, j));
+  return d.getUTCMonth() === m - 1 && d.getUTCDate() === j ? d.toISOString().slice(0, 10) : null;
+}
+export const ecartJours = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+
+const LIBELLES = [
+  /\bpresso\s+(.+)$/i, /nome:\s*(.+?)(?=\s+(?:mandato|cod\.|rif\.|causale|importo)|$)/i, /mitt\.?:\s*(.+?)(?=\s+(?:cod\.|bic|iban|causale|note)|$)/i,
+  /a favore di:?\s*(.+?)(?=\s+(?:causale|iban|cod\.|note)\b|$)/i, /disposto da:?\s*(.+?)(?=\s+(?:causale|iban|cod\.|note)\b|$)/i,
+  /\bbon\.\s*da\s+(.+?)(?=\s+nr\.|$)/i, /sdd core:\s*\S*\d\S*\s+(.+)$/i, /cart[ae]\b.*?-\s*\d{1,2}[:.]\d{2}\s*-\s*(.+)$/i,
+  /cart[ae]\s*\*+\s*\d+\s*-\s*(.+?)(?:\s*-\s*da contab.*)?$/i,
+  /^(?:pagamento tramite pos\W+)?(.+?)\s*\d{2}\/\d{2}(?:\/\d{2,4})?\s*-\s*\d{1,2}[:.]\d{2}.*$/i, /^vs\.?\s*disp\..*?\bfavore\s+(.+)$/i];
+/** Nom lisible tiré d'un libellé bancaire ; le texte d'origine reste dans la ligne du relevé. */
+export function nomLisible(l) {
+  l = String(l ?? '').replace(/\s+/g, ' ').trim();
+  for (const r of LIBELLES) for (const x of l.split(' · ')) { const m = x.match(r), n = m && m[1].replace(/\s*-?\s*carta n\.?.*$/i, '').replace(/^[\s:·.-]+|[\s:·-]+$/g, ''); if (n && /[a-z]{2}/i.test(n)) return n.length > 60 ? n.slice(0, 60).replace(/\s+\S*$/, '') : n; }
+  return l;
+}
+/** Date réelle de l'achat quand la banque l'écrit dans le libellé (jusqu'à 15 jours avant l'écriture), sinon la date du relevé. */
+export function dateAchat(l, date) {
+  const m = String(l).match(/effettuato il (\d{2})\/(\d{2})\/(\d{4})/i) || String(l).match(/(?<!\d)(\d{2})\/(\d{2})()\s*-\s*\d{1,2}[:.]\d{2}/); if (!m) return date;
+  for (const a of m[3] ? [+m[3]] : [+date.slice(0, 4), +date.slice(0, 4) - 1]) { const d = lireDate(`${m[1]}/${m[2]}/${a}`); if (d && d <= date && ecartJours(d, date) <= 15) return d; }
+  return date;
+}
+/** Clé qui regroupe les libellés d'un même commerçant. */
+export function cleMarchand(l) {
+  return sansAccent(nomLisible(l)).replace(/pagamento tramite pos|pagamento (internet|pos)|operazione (pos|carta)|acquisto (presso|pos)?/g, ' ')
+    .replace(/\S*\d\S*/g, ' ').replace(/[^a-z&' ]/g, ' ').replace(/\b(srl|spa|snc|sas|milano|mi|it|ita|presso)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+const GENERIQUE = /amazon|amzn|^paypal|^altro$|^bonifico$|^pagamento$|^$/;
+export const estGenerique = l => GENERIQUE.test(cleMarchand(l));
+
+/** Lit le texte collé d'une notification bancaire. */
+export function lireNotification(t) {
+  const m = t.match(/(?:€|EUR(?:O)?)\s*(-?\d[\d.,]*\d|\d)/i) || t.match(/(-?\d[\d.,]*\d|\d)\s*(?:€|EUR(?:O)?)/i);
+  const c = m && lireMontant(m[1]);
+  const p = t.match(/(?:presso|c\/o|a favore di|chez|\bda)\s+(.+?)(?=\s+(?:il|in data|del|con|alle|le)\b|[,;\n]|\.\s|\.?$)/i);
+  return { montant: c ? Math.abs(c) : null, marchand: p ? p[1].trim().slice(0, 60) : '' };
+}
+
+export const signer = (nature, cents, ancien = -1) => {
+  const n = Math.abs(cents);
+  return nature === 'revenu' || nature === 'remboursement' ? n : nature === 'transfert' ? (ancien > 0 ? n : -n) : -n;
+};
+
+// ---------- Calculs ----------
+/** Part du versement au compte joint qui reste à compter, mois par mois : 0 si le relevé du compte joint est importé,
+ *  sinon ce que les achats communs saisis à la main n'expliquent pas encore. */
+export function moisJoint(ops) {
+  const m = new Map();
+  for (const o of ops) if (!o.supprime) {
+    const k = o.date.slice(0, 7), x = m.get(k) || m.set(k, { verse: 0, achats: 0, releve: false }).get(k);
+    if (o.nature === 'contribution') x.verse -= o.montant;
+    else if (o.compte === 'joint' && (o.nature === 'depense' || o.nature === 'remboursement')) { x.achats -= o.montant; if (o.nature === 'depense' && (o.empreintes?.length || o.demo)) x.releve = true; }
+  }
+  return new Map([...m].map(([k, x]) => [k, x.releve ? 0 : x.verse > 0 ? Math.max(0, 1 - Math.max(0, x.achats) / x.verse) : 1]));
+}
+/** Part d'une personne dans un montant partagé à égalité, au centime près. */
+export function part(e, pour, p) {
+  const i = pour.indexOf(p); if (i < 0) return 0;
+  const q = Math.trunc(e / pour.length), r = e - q * pour.length;
+  return q + (i < Math.abs(r) ? Math.sign(r) : 0);
+}
+const seul = (o, p) => o.pour.length === 1 && o.pour[0] === p;
+/** Achat pour les deux conjoints, et personne d'autre. */
+export const enCouple = pour => pour.length === 2 && pour.includes('moi') && pour.includes('conjoint');
+/** Dépense familiale : argent commun, ou achat qui ne concerne pas seulement celui qui paie. */
+export const familiale = o => o.compte === 'joint' || (o.compte === 'partenaire' ? !seul(o, 'conjoint') : o.pour.some(p => p !== 'moi'));
+/** Effet d'une opération sur les dépenses nettes. v = { vue, pers, J } ; vues : tout, moi, famille, nous, personne. */
+export function effet(o, v) {
+  if (o.supprime) return 0;
+  if (o.nature === 'contribution') return v.vue === 'famille' ? (o.compte === 'perso' ? -o.montant : 0) : v.vue === 'moi' || v.vue === 'personne' ? 0 : Math.round(-o.montant * (v.J.get(o.date.slice(0, 7)) ?? 1));
+  if (o.nature !== 'depense' && o.nature !== 'remboursement') return 0;
+  const e = -o.montant;
+  if (v.vue === 'moi') return o.compte === 'perso' && seul(o, 'moi') ? e : 0;
+  if (v.vue === 'famille') return o.compte === 'perso' && familiale(o) ? e : 0;
+  if (v.vue === 'nous') return familiale(o) ? e : 0;
+  if (v.vue === 'personne') return v.pers === 'couple' ? (enCouple(o.pour) ? e : 0) : part(e, o.pour, v.pers);
+  return e;
+}
+/** Qui finance la famille : payé directement + versé au compte joint, pour chacun. */
+export function etatFamille(ops) {
+  const r = { moi: { direct: 0, verse: 0 }, conjoint: { direct: 0, verse: 0 }, joint: 0 };
+  for (const o of ops) if (!o.supprime) {
+    const q = o.compte === 'partenaire' ? r.conjoint : r.moi;
+    if (o.nature === 'contribution') q.verse -= o.montant;
+    else if ((o.nature === 'depense' || o.nature === 'remboursement') && familiale(o)) { if (o.compte === 'joint') r.joint -= o.montant; else q.direct -= o.montant; }
+  }
+  return r;
+}
+export const sansPour = o => !o.supprime && o.nature === 'depense' && !o.pour.length;
+/** Argent liquide retiré et pas encore détaillé, pour un compte. */
+export const poche = (ops, compte) => ops.reduce((s, o) => s + (o.supprime || o.compte !== compte ? 0 : o.nature === 'retrait' ? -o.montant : o.moyen === 'especes' && o.nature === 'depense' ? o.montant : 0), 0);
+export function bilan(ops, v) {
+  const b = { brut: 0, rembourse: 0, net: 0, revenus: 0, transferts: 0, retraits: 0, aVerifier: 0, nAVerifier: 0, n: 0 };
+  for (const o of ops) {
+    if (o.supprime) continue;
+    b.n++;
+    const e = effet(o, v); b.net += e;
+    if (o.nature === 'remboursement') b.rembourse -= e; else b.brut += e;
+    if (o.nature === 'revenu') b.revenus += o.montant;
+    if (o.nature === 'retrait') b.retraits -= o.montant;
+    if (o.nature === 'transfert' && o.montant < 0) b.transferts -= o.montant;
+    if (o.aVerifier && e) { b.nAVerifier++; b.aVerifier += e; }
+  }
+  return b;
+}
+export function ventiler(ops, axe, v) {
+  const t = new Map(), plus = (k, e) => t.set(k, (t.get(k) || 0) + e);
+  for (const o of ops) {
+    const e = effet(o, v); if (!e) continue;
+    if (o.nature === 'contribution' && axe !== 'compte' && axe !== 'moyen') { plus('Versement au compte joint', e); continue; }
+    if (axe === 'pour' && v.vue !== 'personne') { if (o.pour.length) for (const p of o.pour) { const x = part(e, o.pour, p); if (x) plus(p, x); } else plus('Non précisé', e); continue; }
+    plus(axe === 'marchand' ? cleMarchand(o.marchand) || 'Sans nom' : axe === 'pour' || axe === 'ensemble' ? [...o.pour].sort().join('+') || 'Non précisé'
+      : o[axe] || (axe === 'cat' ? (o.nature === 'remboursement' ? 'Remboursements non affectés' : 'À classer') : axe === 'voyage' ? 'Hors voyage' : 'Non précisé'), e);
+  }
+  return t;
+}
+/** Texte écrit par la banque, causale comprise, sans les longs numéros. Le relevé passe avant le classeur ; PayPal est ignoré. */
+export function texteBanque(o) {
+  const paypal = new Set((o.empreintes || []).filter(e => e.cle.startsWith('paypal|')).map(e => e.lot)), B = (o.bruts || []).filter(b => !paypal.has(b.lot) || releve(o) === 'paypal').map(b => b.donnees || {});
+  const net = v => v.replace(/^\s*(?:\d{2}[./]\d{2}[./]\d{2,4}\s+)+(?:[-+]?\s*[\d.]*\d,\d{2}\s+)?/, '').replace(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b|\b\d{9,}\b|\bNOTPROVIDED?\b|\bCOD\. DISP\.:|\bCASH(?= )|\b\d{2}INTER\w{12,}|\bBIC\. ORD\.: ?\w+/g, ' ').replace(/\s+/g, ' ').trim();
+  const banque = B.filter(d => !('ID historique' in d)).at(-1), hist = B.find(d => 'ID historique' in d);
+  const l = banque ? Object.entries(banque).filter(([k, v]) => typeof v === 'string' && !/stato|valuta|divisa|^dat/i.test(k) && /[a-z]{3}/i.test(v)).map(x => net(x[1])) : hist ? [hist['Détail original'] || hist['Libellé']].map(v => net(String(v || ''))) : [];
+  return l.filter((v, i) => v && !l.some((w, j) => j !== i && w.toLowerCase().includes(v.toLowerCase()) && (w.length > v.length || j < i))).join(' · ');
+}
+/** Recherche dans la liste. */
+export function chercher(ops, texte) {
+  const q = sansAccent(texte).trim(), nombre = /^[-+]?\d[\d.\s]*([.,]\d{0,2})?\s*€?$/.test(q); if (!q) return ops;
+  if (nombre) {
+    // Un nombre cherche d'abord un montant : « 132 » trouve 132,00 à 132,99 ; « 132,00 » seulement ce montant.
+    const c = Math.abs(lireMontant(q.replace(/[€\s]/g, '')) ?? 0), exact = /,\d|\.\d{1,2}$/.test(q), l = ops.filter(o => { const m = Math.abs(o.montant); return exact ? m === c : Math.trunc(m / 100) === Math.trunc(c / 100); });
+    if (l.length) return l;
+  }
+  return ops.filter(o => sansAccent([o.marchand, o.nomCat, o.sous, o.nomsPour, o.contexte, o.voyage, o.note, texteBanque(o)].join(' ')).includes(q));
+}
+/** Dépenses d'une catégorie, filtrées par payeur (compte) et destinataire (qui) ; sauf : filtre à ignorer. rep = réparti par personne. */
+export function croiser(ops, f, sauf) {
+  const v = { vue: 'tout', J: new Map() };
+  return ops.filter(o => o.nature !== 'contribution' && ventiler([o], 'cat', v).has(f.cat) && (sauf === 'compte' || !f.compte || o.compte === f.compte) && (sauf === 'qui' || !f.qui || (f.rep && f.qui !== 'Non précisé' ? o.pour.includes(f.qui) : ventiler([o], 'ensemble', v).has(f.qui))));
+}
+/** Manière de compter ces dépenses : la part d'une seule personne si la répartition est demandée. */
+export const vueCroisee = f => f.rep && f.qui && f.qui !== 'Non précisé' ? { vue: 'personne', pers: f.qui, J: new Map() } : { vue: 'tout', J: new Map() };
+/** Année N face à N-1 sur les seuls mois présents des deux côtés ; le mois en cours est coupé au même jour. */
+export function comparer(ops, annee, v, aujourdhui) {
+  const mois = {}; const jourMax = {};
+  for (const o of ops) if (!o.supprime) {
+    const a = +o.date.slice(0, 4), m = o.date.slice(5, 7);
+    if (a === annee || a === annee - 1) (mois[m] ??= new Set()).add(a);
+  }
+  const communs = Object.keys(mois).filter(m => mois[m].size === 2).sort();
+  for (const m of communs) jourMax[m] = `${annee}-${m}` === aujourdhui.slice(0, 7) ? aujourdhui.slice(8, 10) : '31';
+  const garde = a => ops.filter(o => +o.date.slice(0, 4) === a && jourMax[o.date.slice(5, 7)] >= o.date.slice(8, 10));
+  const n = garde(annee), p = garde(annee - 1), s = l => l.reduce((x, o) => x + effet(o, v), 0);
+  return { mois: communs, n: s(n), p: s(p), opsN: n, opsP: p };
+}
+/** Mois présents dans toutes les années demandées, avec le dernier jour à retenir (mois en cours coupé au même jour partout). */
+export function memesMois(ops, annees, aujourdhui) {
+  const vu = new Set(); for (const o of ops) if (!o.supprime) vu.add(o.date.slice(0, 7));
+  const r = {};
+  for (let i = 1; i <= 12; i++) { const m = String(i).padStart(2, '0'); if (annees.every(a => vu.has(`${a}-${m}`))) r[m] = annees.some(a => `${a}-${m}` === aujourdhui.slice(0, 7)) ? aujourdhui.slice(8, 10) : '31'; }
+  return r;
+}
+export const dansMois = (o, jm) => o.date.slice(8, 10) <= (jm[o.date.slice(5, 7)] || '');
+export function recurrents(ops) {
+  const g = new Map();
+  for (const o of ops) if (!o.supprime && o.nature === 'depense' && !estGenerique(o.marchand)) {
+    const k = cleMarchand(o.marchand); (g.get(k) || g.set(k, []).get(k)).push(o);
+  }
+  const r = [];
+  for (const l of g.values()) {
+    const m = new Set(l.map(o => o.date.slice(0, 7)));
+    if (m.size < 3 || l.length > m.size * 1.3) continue;
+    const v = l.map(o => -o.montant).sort((a, b) => a - b), med = v[v.length >> 1];
+    if (v.filter(x => Math.abs(x - med) <= med * .15).length < l.length * .75) continue;
+    l.sort((a, b) => a.date < b.date ? 1 : -1);
+    r.push({ nom: l[0].marchand, montant: med, mois: m.size, dernier: l[0].date, op: l[0], freq: 'mensuel' });
+  }
+  return r.sort((a, b) => b.montant - a.montant);
+}
+
+// ---------- Dépenses programmées ----------
+export const FREQUENCES = { mensuel: ['Tous les mois', 1], bimestriel: ['Tous les 2 mois', 2], trimestriel: ['Tous les 3 mois', 3], semestriel: ['Tous les 6 mois', 6], annuel: ['Une fois par an', 12], unique: ['Une seule fois', 0] };
+/** Ajoute des mois ; le 31 devient le dernier jour des mois plus courts. */
+export function ajouterMois(d, n) {
+  const [a, m, j] = d.split('-').map(Number), t = a * 12 + m - 1 + n, an = Math.floor(t / 12), mo = t % 12, max = new Date(Date.UTC(an, mo + 1, 0)).getUTCDate();
+  return `${an}-${String(mo + 1).padStart(2, '0')}-${String(Math.min(j, max)).padStart(2, '0')}`;
+}
+/** Dates prévues entre deux jours inclus. Un arrêt (arret) coupe la suite. */
+export function echeances(p, de, a) {
+  const pas = FREQUENCES[p.freq][1], fin = [p.fin, p.arret, a].filter(Boolean).sort()[0], r = [];
+  for (let k = 0; k < 1200; k++) { const d = ajouterMois(p.debut, k * pas); if (d > fin) break; if (d >= de) r.push(d); if (!pas) break; }
+  return r;
+}
+export const memeNom = (a, b) => { const x = cleMarchand(a), y = cleMarchand(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) > 3 && (` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `)))); };
+/** Rattache chaque échéance au paiement réel s'il existe : une prévision payée n'est plus à venir. */
+export function suivre(prevus, ops, de, a) {
+  const E = prevus.filter(p => !p.supprime).flatMap(p => echeances(p, de, a).filter(d => !p.sautes?.includes(d)).map(date => ({ p, date, montant: p.montant, op: null })));
+  const O = ops.filter(o => !o.supprime && (o.nature === 'depense' || o.nature === 'contribution') && o.date >= ajouterMois(de, -1)), paires = [];
+  for (const e of E) for (const o of O) {
+    const { p } = e, j = ecartJours(o.date, e.date), m = -o.montant; if (j > (FREQUENCES[p.freq][1] > 1 || p.freq === 'unique' ? 20 : 10) || o.nature !== p.nature || o.compte !== p.compte) continue;
+    const lie = o.prevu === p.id, nom = memeNom(o.marchand, p.nom) || p.nature === 'contribution', proche = m >= p.montant / 2 && m <= p.montant * 2;
+    if (lie || (nom && proche) || (m === p.montant && j <= 5 && (o.cat === p.cat || estGenerique(o.marchand)))) paires.push({ e, o, s: j - (lie ? 100 : nom ? 30 : 0) - (m === p.montant ? 5 : 0) });
+  }
+  const pris = new Set(); paires.sort((x, y) => x.s - y.s);
+  for (const { e, o } of paires) if (!e.op && !pris.has(o)) { e.op = o; pris.add(o); }
+  return E.sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : 0);
+}
+/** Prix changé, ou prélèvement après l'arrêt. */
+export function alertes(prevus, ops, aujourdhui) {
+  const r = [], suivi = suivre(prevus, ops, ajouterMois(aujourdhui, -13), ajouterMois(aujourdhui, 1));
+  for (const p of prevus) {
+    if (p.supprime) continue;
+    const vus = suivi.filter(e => e.p === p && e.op).map(e => e.op).sort((a, b) => a.date < b.date ? 1 : -1);
+    if (!p.arret && p.freq !== 'unique' && vus[0] && Math.abs(-vus[0].montant - p.montant) >= Math.max(50, p.montant * .02) && vus[0].date > (p.prixVu || '')) r.push({ type: 'prix', p, op: vus[0] });
+    if (p.arret) { const o = ops.find(o => !o.supprime && o.nature === p.nature && o.compte === p.compte && o.date > p.arret && ecartJours(o.date, p.arret) > 3 && o.date > (p.prixVu || '') && memeNom(o.marchand, p.nom)); if (o) r.push({ type: 'arrete', p, op: o }); }
+  }
+  return r;
+}
+/** Paiements qui reviennent et ne sont pas encore programmés : mensuels, puis annuels. */
+export function proposer(prevus, ops, ecartes = []) {
+  const actifs = ops.filter(o => !o.supprime), max = actifs.reduce((m, o) => o.date > m ? o.date : m, ''), R = recurrents(actifs).filter(r => ecartJours(r.dernier, max) <= 60);
+  const g = new Map(); for (const o of actifs) if (o.nature === 'depense' && !estGenerique(o.marchand)) { const k = cleMarchand(o.marchand); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  for (const l of g.values()) if (l.length === 2 || l.length === 3) {
+    l.sort((a, b) => a.date < b.date ? 1 : -1); const [x, y] = l;
+    if (l.every((o, i) => !i || Math.abs(ecartJours(o.date, l[i - 1].date) - 365) <= 20) && Math.abs(x.montant - y.montant) <= -y.montant * .25 && ecartJours(x.date, max) <= 380) R.push({ nom: x.marchand, montant: -x.montant, dernier: x.date, op: x, freq: 'annuel' });
+  }
+  return R.filter(r => !ecartes.includes(cleMarchand(r.nom)) && !prevus.some(p => !p.supprime && memeNom(p.nom, r.nom)));
+}
+
+// ---------- Import ----------
+export function decoder(buf) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
+}
+export function lireCSV(t) {
+  t = t.replace(/^\ufeff/, '');
+  const tete = t.split('\n').slice(0, 30).join('\n');
+  const sep = [';', '\t', ','].map(c => [c, tete.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const L = []; let l = [], c = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i];
+    if (q) { if (x === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += x; }
+    else if (x === '"' && !c) q = true;
+    else if (x === sep) { l.push(c); c = ''; }
+    else if (x === '\n') { l.push(c.replace(/\r$/, '')); L.push(l); l = []; c = ''; }
+    else c += x;
+  }
+  if (c || l.length) { l.push(c); L.push(l); }
+  return L;
+}
+const CHAMPS = {
+  date: ['data operazione', 'data contabile', 'data', 'date comptable', 'date', 'data valuta'],
+  montant: ['importo', 'montant signe', 'montant', 'lordo', 'netto', 'ammontare', 'amount'],
+  sortie: ['dare', 'addebiti', 'addebito', 'uscite', 'uscita', 'debit'], entree: ['avere', 'accrediti', 'accredito', 'entrate', 'entrata', 'credit'],
+  libelle: ['nome', 'esercente', 'descrizione', 'descrizione operazione', 'causale', 'operazione', 'dettagli', 'libelle', 'description', 'descrizione estesa', 'tipo'],
+  devise: ['valuta', 'divisa', 'devise']
+};
+/** Repère la ligne d'en-tête et les colonnes. Le résultat reste modifiable à l'écran. */
+export function reperer(L) {
+  const net = c => sansAccent(c).replace(/\(.*?\)|€|\beur(o)?\b/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  let mieux = null;
+  for (let i = 0; i < Math.min(L.length, 40); i++) {
+    const h = L[i].map(net), m = { ligne: i, libelles: [] };
+    for (const k of ['date', 'montant', 'sortie', 'entree', 'devise']) for (const s of CHAMPS[k]) {
+      let j = h.indexOf(s); if (j < 0 && s.length > 4) j = h.findIndex(x => x.startsWith(s) && !x.startsWith('data valuta'));
+      if (j >= 0) { m[k] = j; break; }
+    }
+    CHAMPS.libelle.forEach(s => h.forEach((x, j) => { if (x === s && !m.libelles.includes(j) && j !== m.date) m.libelles.push(j); }));
+    const note = (m.date != null ? 3 : 0) + (m.montant != null || m.sortie != null ? 3 : 0) + Math.min(2, m.libelles.length);
+    if (!mieux || note > mieux.note) mieux = { ...m, note };
+  }
+  if (mieux && mieux.note >= 6 && !mieux.libelles.length) {
+    // Titre de colonne inconnu : un titre qui y ressemble, sinon la colonne qui contient le plus de texte.
+    const { ligne } = mieux, h = L[ligne].map(net), pris = ['date', 'montant', 'sortie', 'entree', 'devise'].map(k => mieux[k]), libre = j => !pris.includes(j) && !/^data|saldo|importo/.test(h[j]);
+    const proches = h.map((x, j) => j).filter(j => libre(j) && /causal|descri|dettagl|operazion|esercente|benefici|movimento|libell/.test(h[j]));
+    const larg = Math.max(0, ...L.slice(ligne, ligne + 40).map(r => r.length)), poids = j => L.slice(ligne + 1, ligne + 40).reduce((s, r) => s + (typeof r[j] === 'string' && lireDate(r[j]) == null && lireMontant(r[j]) == null ? r[j].trim().length : 0), 0);
+    const meilleur = Array.from({ length: larg }, (_, j) => j).filter(j => !pris.includes(j)).sort((a, b) => poids(b) - poids(a))[0];
+    mieux.libelles = proches.some(poids) ? proches.filter(poids) : meilleur != null && poids(meilleur) ? [meilleur] : [];
+  }
+  return mieux && mieux.note >= 6 ? mieux : { ligne: 0, libelles: [], note: 0 };
+}
+export const estHistorique = L => { const h = (L[0] || []).map(sansAccent); return h.includes('id historique') && h.includes('categorie harmonisee'); };
+
+export function devinerNature(l, montant) {
+  const s = sansAccent(l);
+  if (/commission|spese|canone|imposta di bollo/.test(s) && montant < 0) return 'depense';
+  if (/prelievo|prelev\. |bancomat atm/.test(s) && montant < 0) return 'retrait';
+  if (/ricarica/.test(s) && /carta|prepagat|postepay/.test(s) || /bonifico bancario sul conto paypal|versamento generico con carta|giroconto|conversione di valuta/.test(s)) return 'transfert';
+  if (montant > 0) return /rimborso|storno|refund|riaccredito/.test(s) ? 'remboursement' : 'revenu';
+  return 'depense';
+}
+const INDICES = [
+  [/feltrinelli|librer|libracc|waterstones|mondadori|\bfnac/, 'Loisirs'], [/decathlon|\bsport|palestra|\bgym\b/, 'Sport'], [/funivi|chateau|musee|museo|cinema|teatro|roman baths/, 'Sorties'],
+  [/farmac|dentist|medic|medi-market|ottica|santagostino|\basst\b|ospedal|poliambul/, 'Santé'],
+  [/hotel|agriturismo|villaggio|\besso|\beni\b|autostrad|telepass|autoroute|escota|\bsatap|\baspit|trenitalia|italo\b|terravision|tap ?& ?go|\batac\b|\bgtt\b|\ba\.?t\.?m\b/, 'Transport / voyages'],
+  [/ristorant|\bristo\b|restaur|pizz|trattori|osteria|\bbar\b|caffe|coffee|bistro|sandwic|poke|\bpub\b|mc ?donald|raising cane|pasticc|gelat|venchi|rossopomodoro|autogrill|buffet|deliveroo|glovo|just eat/, 'Restaurants et cafés'],
+  [/esselunga|carrefour|conad|coop\b|lidl|\bpam\b|supermerc|panific|\bforno\b|iper\b|eurosp|macell|tigros|sapori & d|alimentari|gelmarket|leclerc|sainsbury|tesco|iceland|budgens|butcher|\bproxi\b/, 'Alimentation'],
+  [/parrucch|sephora|kiko|\blush\b|douglas|cosmetic|\bdm-fil|depilaz|bellezza|benessere/, 'Beauté / soins'], [/netflix|spotify|google|apple|openai|disney|microsoft/, 'Abonnements numériques'], [/amazon|amzn/, 'Achats en ligne / Amazon'],
+  [/benetton|tezenis|adidas|zara|h&m|zalando|\bovs\b/, 'Vêtements'], [/ikea|leroy|mediaworld|bricocenter|kasanova|happy casa/, 'Maison / achats']];
+/** Suggestion : règle apprise (sûre) ou indice de libellé (à confirmer). */
+export function suggerer(l, regles) {
+  if (!estGenerique(l)) { const r = regles[cleMarchand(l)]; if (r) return { ...r, sur: true }; }
+  const s = sansAccent(l), i = INDICES.find(([r]) => r.test(s));
+  return i ? { cat: i[1], sur: false } : null;
+}
+
+/** Habitudes tirées des opérations déjà classées : seulement les commerçants vus au moins 2 fois, toujours dans la même catégorie. */
+export function habitudes(ops) {
+  const g = new Map(), r = {};
+  for (const o of ops) if (!o.supprime && !o.demo && o.nature === 'depense' && !estGenerique(o.marchand)) { const k = cleMarchand(o.marchand); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  for (const [k, l] of g) {
+    const c = l.filter(o => o.cat && !o.aVerifier), pareil = f => c.every(o => f(o) === f(c[0])); if (c.length < 2 || !pareil(o => o.cat)) continue;
+    r[k] = { cat: c[0].cat, sous: pareil(o => o.sous || '') ? c[0].sous || '' : '', pour: pareil(o => [...o.pour].sort().join()) ? [...c[0].pour] : [] };
+  }
+  return r;
+}
+export function lignesHistorique(L, dico = {}) {
+  const H = L[0].map(sansAccent), c = n => H.indexOf(sansAccent(n));
+  const k = { id: c('ID historique'), date: c('Date comptable'), source: c('Source'), l: c('Libellé'), cat: c('Catégorie harmonisée'), type: c('Type de dépense'),
+    p: c('Personne / affectation'), x: c('Contexte'), v: c('Voyage / séjour'), m: c('Montant signé (€)'), inc: c('Inclure dans dépenses'), ap: c('À préciser'),
+    note: c('Note de classement'), net: c('Sortie nette (€)'), rev: c('Revenu / autre entrée (€)') };
+  const lignes = [], erreurs = []; let netFichier = 0;
+  L.slice(1).forEach((r, i) => {
+    if (!r.some(x => x != null && x !== '')) return;
+    const date = lireDate(r[k.date]), montant = lireMontant(r[k.m]);
+    if (!date || montant == null || !r[k.id]) { erreurs.push(i + 2); return; }
+    netFichier += lireMontant(r[k.net]) || 0;
+    const s = sansAccent(r[k.source]), cat0 = String(r[k.cat] ?? ''), cs = sansAccent(cat0), type = String(r[k.type] ?? '');
+    const rel = /joint|giunto/.test(s) ? 'joint' : /prepa/.test(s) ? 'prepayee' : /paypal/.test(s) ? 'paypal' : 'perso', compte = rel === 'joint' ? 'joint' : 'perso';
+    let nature = cs === 'transferts internes' ? 'transfert' : cs === 'revenus / autres entrees' ? 'revenu' : cs === 'especes a ventiler' ? 'retrait'
+      : cs === 'remboursements' || montant > 0 ? 'remboursement' : r[k.inc] === 'Non' ? 'transfert' : 'depense';
+    if (nature === 'remboursement' && lireMontant(r[k.rev]) > 0) nature = 'revenu'; // le classeur l'a compté en revenu
+    const vide = x => !x || /preciser/.test(sansAccent(x)) ? '' : String(x);
+    lignes.push({ ligne: i + 2, empreinte: 'hist|' + r[k.id], date, montant, nature, compte, moyen: moyenDe(rel, r[k.l]), releve: rel, marchand: String(r[k.l] ?? '').trim(),
+      cat: ['transfert', 'revenu', 'retrait'].includes(nature) || cs === 'remboursements' || cs === 'a classer' ? '' : cat0,
+      sous: '', type: vide(type), pour: [...(dico[sansAccent(vide(r[k.p]))] || [])], contexte: vide(r[k.x]), voyage: vide(r[k.v]), note: vide(r[k.note]),
+      aVerifier: r[k.ap] === 'Oui' && nature !== 'transfert', motif: '', brut: Object.fromEntries(L[0].map((h, j) => [h, r[j]]).filter(([h, x]) => h && x != null && x !== '')) });
+  });
+  lignes.forEach(o => { if (o.nature === 'depense') preciser(o, o.pour.length ? '' : o.brut['Personne / affectation']); });
+  controler(lignes);
+  return { lignes, erreurs, netFichier, format: 'hist' };
+}
+const CARBURANT = /\b(esso|eni|agip|q8|ip|tamoil|shell|total\w*|repsol|api|carbur\w*|stazione di servizio|benzin\w*|petrol\w*|autogrill|distrib)\b/i;
+/** Recharge de la carte prépayée : jamais un versement au compte joint, même à montant égal. */
+export const estRecharge = o => /ricarica|recharge/i.test([o.marchand, o.type, o.bruts?.[0]?.donnees?.['Type de dépense']].join(' '));
+/** Repère les classements douteux sans changer les catégories. */
+export function controler(lignes) {
+  const signale = (o, m) => { o.aVerifier = true; o.motif = m; };
+  const credits = lignes.filter(o => o.compte === 'joint' && o.montant > 0 && o.nature === 'transfert'), pris = new Set(), montants = new Map();
+  for (const o of lignes) if (o.montant < 0 && o.compte !== 'joint' && !estRecharge(o) && (o.nature === 'transfert' || !o.cat)) {
+    const c = credits.find(x => !pris.has(x) && x.montant === -o.montant && ecartJours(x.date, o.date) <= 5);
+    if (!c) continue;
+    pris.add(c); montants.set(o.montant, (montants.get(o.montant) || 0) + 1);
+    if (o.nature === 'transfert') o.nature = 'contribution'; else signale(o, 'joint');
+  }
+  for (const o of lignes) if (o.nature === 'transfert' && o.compte === 'perso' && !estRecharge(o) && montants.get(o.montant) >= 3) o.nature = 'contribution';
+  for (const c of credits.concat(lignes.filter(o => o.compte === 'joint' && o.nature === 'revenu'))) if (!pris.has(c)) signale(c, 'credit');
+  const vus = new Set();
+  for (const o of lignes) {
+    if (o.type === 'Carburant' && !CARBURANT.test(o.marchand)) signale(o, 'carburant');
+    if (o.nature === 'revenu' && /bonifico bancario sul conto paypal/i.test(o.marchand)) signale(o, 'paypal');
+    const k = [releve(o), o.date, o.montant, sansAccent(o.marchand)].join('|');
+    if (vus.has(k) && o.nature !== 'transfert' && !o.motif) signale(o, 'double'); vus.add(k);
+  }
+}
+/** « Carburant » mis à tort dans le classeur : on retire l'étiquette. Les achats pas encore vérifiés reçoivent la catégorie que leur nom suggère, sinon « À classer ». Rien ne change pour un choix déjà fait. */
+const STATION = /\b(esso|eni\b|agip|q8|ip\b|tamoil|shell|total|repsol|carbur|stazione di servizio|benzin|petrol|distrib)/i;
+export function corrigerCarburant(ops, regles, maj) {
+  const H = { ...habitudes(ops), ...regles };
+  return ops.filter(o => !o.supprime && o.type === 'Carburant' && (o.motif === 'carburant' || !STATION.test(o.marchand))).map(o => {
+    if (STATION.test(o.marchand)) return modifier(o, { sous: 'Carburant', aVerifier: false, motif: '' }, maj);
+    if (o.motif !== 'carburant') return modifier(o, { type: '' }, maj);
+    const s = suggerer(o.marchand, H); return modifier(o, { type: '', cat: s?.cat || '', sous: s?.sous || '', ...(!o.pour.length && s?.pour?.length ? { pour: [...s.pour] } : {}), aVerifier: !s?.sur, motif: '' }, maj);
+  });
+}
+export const MOTIFS = { carburant: 'Classé « Carburant » mais le nom ne ressemble pas à une station', joint: 'Sans doute un versement au compte joint',
+  paypal: 'Sans doute ton propre argent versé sur PayPal, pas un revenu', double: 'Ligne identique à une autre du même jour',
+  separer: 'Vêtements ou beauté ? Les deux sont maintenant séparés', enfant: 'Pour quel enfant ?', credit: 'De l\'argent arrivé sur le compte joint : de qui vient-il ?', suggestion: 'Catégorie proposée, à confirmer', doublon: 'Ressemble à une opération déjà présente' };
+
+export function lignesBanque(L, m, rel, regles, inverser, tous = []) {
+  const lignes = [], erreurs = [], occ = {}; let devises = 0;
+  L.slice(m.ligne + 1).forEach((r, i) => {
+    if (!r.some(x => x != null && x !== '')) return;
+    const date = lireDate(r[m.date]);
+    let c = m.montant != null ? lireMontant(r[m.montant]) : null;
+    if (m.montant == null || c == null) {
+      const s = lireMontant(r[m.sortie]), e = lireMontant(r[m.entree]);
+      if (s) c = -Math.abs(s); else if (e) c = Math.abs(e);
+    } else if (inverser) c = -c;
+    if (!date || c == null) { erreurs.push(m.ligne + i + 2); return; }
+    if (!c) return;
+    const d = m.devise != null && String(r[m.devise] ?? '').trim();
+    if (d && /^[A-Z]{3}$/.test(d) && d !== 'EUR') { devises++; return; }
+    const lib = [...new Set(m.libelles.map(j => String(r[j] ?? '').trim()).filter(Boolean))].join(' · ') || 'Sans libellé';
+    const base = [rel, date, c, sansAccent(lib)].join('|'); occ[base] = (occ[base] || 0) + 1;
+    const nature = devinerNature(lib, c), nom = rel === 'paypal' ? lib.split(' · ')[0] : nomLisible(lib), s = nature === 'depense' ? suggerer(nom, regles) : null;
+    lignes.push({ ligne: m.ligne + i + 2, empreinte: `${base}|${occ[base]}`, date: dateAchat(lib, date), compta: date, montant: c, nature, compte: rel === 'joint' ? 'joint' : 'perso', moyen: moyenDe(rel, lib), releve: rel, marchand: nom, cat: s?.cat || '', sous: s?.sous || '',
+      type: '', pour: [...(s?.pour?.length ? s.pour : rel === 'joint' && nature === 'depense' ? tous : [])], contexte: s?.contexte || '', voyage: '', note: '', aVerifier: nature === 'depense' && !s?.sur, motif: s && !s.sur ? 'suggestion' : '',
+      brut: Object.fromEntries(L[m.ligne].map((h, j) => [h || `Colonne ${j + 1}`, r[j]]).filter(([, x]) => x != null && x !== '')) });
+  });
+  return { lignes, erreurs, devises, format: 'banque' };
+}
+
+/** Relie les versements au compte joint à leur arrivée, entre un relevé importé et les opérations déjà connues. */
+export function versements(lignes, ops) {
+  const vers = ops.filter(o => !o.supprime && o.nature === 'contribution'), arrivees = ops.filter(o => !o.supprime && releve(o) === 'joint' && o.montant > 0), pris = new Set();
+  const trouve = (l, t) => { const x = t.find(o => !pris.has(o) && Math.abs(o.montant) === Math.abs(l.montant) && ecartJours(o.date, l.date) <= 5); if (x) pris.add(x); return x; };
+  for (const l of lignes) {
+    if (l.releve === 'joint' && l.nature === 'revenu') { if (trouve(l, vers)) l.nature = 'transfert'; else { l.aVerifier = true; l.motif = 'credit'; } }
+    else if (l.releve === 'perso' && l.moyen === 'virement' && l.nature === 'depense') {
+      const x = trouve(l, arrivees); if (!x && !vers.some(o => o.compte === 'perso' && o.montant === l.montant)) continue;
+      l.nature = 'contribution'; l.cat = ''; l.pour = []; l.aVerifier = !x; l.motif = x ? '' : 'joint';
+    }
+  }
+}
+
+/** Paiement pas encore comptabilisé par la banque : il reviendra au relevé suivant avec un autre libellé. */
+const enAttente = cle => /da contab/.test(cle);
+/** Décide pour chaque ligne : 'connu', 'conflit', 'rapproche' ou 'nouveau'. N'écrit rien. */
+export function rapprocher(ops, lignes, format) {
+  const parEmp = new Map(); for (const o of ops) for (const e of o.empreintes || []) parEmp.set(e.cle, [o, e]);
+  const duFichier = new Set(lignes.map(l => l.empreinte)), pris = new Set(), paires = [];
+  const plan = lignes.map(l => {
+    const x = parEmp.get(l.empreinte);
+    if (!x) return { l, etat: 'nouveau' };
+    return { l, op: x[0], etat: x[1].date === (l.compta || l.date) && x[1].montant === l.montant ? 'connu' : 'conflit' };
+  });
+  const parMontant = new Map();
+  for (const o of ops) if (!o.supprime && (o.compte !== 'partenaire' || o.empreintes?.length) && (o.moyen !== 'especes' || o.nature === 'retrait') && !(o.empreintes || []).some(e => duFichier.has(e.cle))) (parMontant.get(o.montant) || parMontant.set(o.montant, []).get(o.montant)).push(o);
+  const neutre = n => n === 'transfert' || n === 'contribution' || n === 'retrait';
+  plan.forEach((p, i) => {
+    if (p.etat !== 'nouveau') return;
+    for (const o of parMontant.get(p.l.montant) || []) {
+      const j = Math.min(ecartJours(o.date, p.l.date), ecartJours(o.date, p.l.compta || p.l.date)), E = o.empreintes || [], B = E.filter(e => !e.cle.startsWith('paypal|') || releve(o) === 'paypal'), manuel = !E.length, meme = releve(o) === releve(p.l);
+      if (j > 5 || (manuel && neutre(o.nature) !== neutre(p.l.nature))) continue;
+      const pp = x => releve(x) === 'paypal' || /paypal/i.test(x.marchand);
+      // Un nom donné par PayPal n'est pas un relevé de ce compte : il n'empêche pas de reconnaître l'opération.
+      const autreFormat = B.length && meme && (!B.some(e => e.format === format) && j <= 3 || B.every(e => enAttente(e.cle)) && !enAttente(p.l.empreinte));
+      const paypal = E.length && !meme && !E.some(e => e.cle.startsWith(releve(p.l) + '|')) && (releve(o) === 'paypal' || releve(p.l) === 'paypal') && pp(o) && pp(p.l) && !neutre(o.nature) && !neutre(p.l.nature);
+      if (!manuel && !autreFormat && !paypal) { if (meme && j === 0 && !E.some(e => e.format === format && e.cle.split('|')[3] === p.l.empreinte.split('|')[3])) p.voisin = true; continue; }
+      const a = cleMarchand(o.marchand), b = cleMarchand(p.l.marchand), nom = a && b && (a.includes(b) || b.includes(a) || a.split(' ')[0] === b.split(' ')[0]);
+      paires.push({ i, o, score: j + (meme ? 0 : 2) - (nom ? 3 : 0), sur: meme || nom || !manuel });
+    }
+  });
+  paires.sort((a, b) => a.score - b.score);
+  for (const { i, o, sur } of paires) { const p = plan[i]; if (p.etat !== 'nouveau' || pris.has(o.id)) continue; pris.add(o.id); p.etat = 'rapproche'; p.op = o; p.incertain = !sur; }
+  // Paiement programmé déjà confirmé à la main, mais débité d'un autre montant : à signaler.
+  for (const p of plan) if (p.etat === 'nouveau' && ops.some(o => !o.supprime && o.prevu && !o.empreintes?.length && !pris.has(o.id) && o.nature === p.l.nature && o.compte === p.l.compte && ecartJours(o.date, p.l.date) <= 10 && memeNom(o.marchand, p.l.marchand))) p.voisin = true;
+  return plan;
+}
+/** Lignes déjà présentes sous un autre compte : même montant, même commerçant, dates proches. Beaucoup = mauvais fichier ou mauvais compte. */
+export function ailleurs(plan, ops) {
+  const M = new Map(), pris = new Set(), r = []; for (const o of ops) if (!o.supprime && o.empreintes?.length) (M.get(o.montant) || M.set(o.montant, []).get(o.montant)).push(o);
+  for (const { l, etat } of plan) if (etat === 'nouveau' && l.nature === 'depense') {
+    const o = (M.get(l.montant) || []).find(o => !pris.has(o) && releve(o) !== l.releve && releve(o) !== 'paypal' && ecartJours(o.date, l.compta || l.date) <= 5 && (memeNom(o.marchand, l.marchand) || cleMarchand(o.marchand).slice(0, 8) === cleMarchand(l.marchand).slice(0, 8)) && cleMarchand(l.marchand));
+    if (o) { pris.add(o); r.push({ l, o }); }
+  }
+  return r;
+}
+/** PayPal ne crée jamais de dépense : chaque achat est débité d'un compte ou d'une carte. Le relevé sert seulement à donner le vrai nom à ce débit.
+ *  États : 'connu', 'rapproche', 'interne' (mouvement propre à PayPal) ou 'sans' (débit pas trouvé, rien n'est ajouté). */
+export function completer(ops, lignes) {
+  const parEmp = new Map(), parMontant = new Map(), pris = new Set(), paires = [];
+  for (const o of ops) {
+    for (const e of o.empreintes || []) parEmp.set(e.cle, o);
+    if (o.supprime || !o.empreintes?.length || o.empreintes.some(e => e.cle.startsWith('paypal|'))) continue;
+    if (releve(o) !== 'paypal' && !/paypal/i.test(o.marchand + JSON.stringify((o.bruts || []).map(b => b.donnees)))) continue;
+    (parMontant.get(o.montant) || parMontant.set(o.montant, []).get(o.montant)).push(o);
+  }
+  const plan = lignes.map(l => parEmp.has(l.empreinte) ? { l, op: parEmp.get(l.empreinte), etat: 'connu' } : { l, etat: l.nature === 'transfert' || /trasferimento avviato|\bautorizzazione\b/i.test(l.empreinte) ? 'interne' : 'sans' });
+  plan.forEach((p, i) => { if (p.etat === 'sans') for (const o of parMontant.get(p.l.montant) || []) { const j = (Date.parse(o.date) - Date.parse(p.l.date)) / 864e5; if (j >= -3 && j <= (releve(o) === 'paypal' ? 3 : 10)) paires.push({ i, o, s: Math.abs(j) }); } });
+  paires.sort((a, b) => a.s - b.s);
+  for (const { i, o } of paires) { const p = plan[i]; if (p.etat !== 'sans' || pris.has(o.id)) continue; pris.add(o.id); p.etat = 'rapproche'; p.op = o; }
+  return plan;
+}
+const COMPLETES = ['marchand', 'cat', 'sous', 'pour', 'contexte', 'aVerifier', 'motif', 'moyen'];
+/** Applique un plan et renvoie les opérations à enregistrer. */
+export function appliquer(plan, lot, format, maintenant) {
+  const out = [];
+  for (const { l, op, etat, voisin } of plan) {
+    if (etat !== 'nouveau' && etat !== 'rapproche') continue;
+    const emp = { cle: l.empreinte, date: l.compta || l.date, montant: l.montant, lot, format }, brut = { lot, ligne: l.ligne, donnees: l.brut };
+    if (etat === 'nouveau') {
+      const { empreinte, ligne, compta, brut: _, ...reste } = l;
+      out.push({ ...reste, ...(voisin && !l.motif ? { aVerifier: true, motif: 'doublon' } : {}), id: nouvelId(), lot, empreintes: [emp], bruts: [brut], histo: [], cree: maintenant, maj: maintenant });
+    } else if (etat === 'rapproche') {
+      const o = { ...op, empreintes: [...(op.empreintes || []), emp], bruts: [...(op.bruts || []), brut], maj: maintenant };
+      if (!o.marchand || (/paypal/i.test(o.marchand) && !/paypal/i.test(l.marchand))) o.marchand = l.marchand;
+      if (l.moyen === 'paypal') o.moyen = 'paypal';
+      if (!op.empreintes?.length) {
+        if (releve(op) !== releve(l)) for (const c of ['compte', 'moyen']) if (op[c] !== l[c]) { o[c] = l[c]; o.histo = [...(o.histo || []), { t: maintenant, champ: c, avant: op[c], apres: l[c] }]; }
+        o.releve = l.releve;
+      }
+      if (l.releve === 'paypal' && op.empreintes?.length) {
+        if (o.nature === 'depense' && l.cat && (!o.cat || o.motif === 'suggestion')) Object.assign(o, { cat: l.cat, sous: l.sous, pour: o.pour.length ? o.pour : l.pour, contexte: o.contexte || l.contexte, aVerifier: l.aVerifier, motif: l.motif });
+        const f = x => Object.fromEntries(COMPLETES.map(k => [k, x[k]])); emp.avant = f(op); emp.apres = f(o);
+      }
+      out.push(o);
+    }
+  }
+  return out;
+}
+/** Mois présents dans les relevés importés, compte par compte. Les saisies à la main ne comptent pas. */
+export function couverture(ops, aujourdhui, lots = []) {
+  const R = Object.fromEntries(RELEVES.map(r => [r, new Map()])); let debut = aujourdhui.slice(0, 7);
+  for (const o of ops) if (!o.demo) { const vus = new Set(); for (const e of o.empreintes || []) {
+    const r = RELEVES.find(r => e.cle.startsWith(r + '|')) || releve(o), m = e.date.slice(0, 7), j = +e.date.slice(8), k = r + m; if (!R[r] || vus.has(k)) continue; vus.add(k);
+    const x = R[r].get(m) || R[r].set(m, { n: 0, de: 31, a: 1 }).get(m); x.n++; x.de = Math.min(x.de, j); x.a = Math.max(x.a, j); if (m < debut) debut = m;
+  } }
+  for (const l of lots) for (const m of l.mois || []) { if (!R[l.releve].has(m)) R[l.releve].set(m, { n: 0, de: 1, a: 31 }); if (m < debut) debut = m; }
+  const mois = []; for (let d = debut + '-01'; d.slice(0, 7) <= aujourdhui.slice(0, 7); d = ajouterMois(d, 1)) mois.push(d.slice(0, 7));
+  return { mois, comptes: RELEVES.map(id => {
+    const x = R[id], premier = [...x.keys()].sort()[0] || null;
+    return { id, premier, vus: x, manquants: premier ? mois.filter(m => m > premier && !x.has(m)) : [], douteux: id === 'perso' || id === 'joint' ? mois.filter(m => m < aujourdhui.slice(0, 7) && x.get(m)?.a <= 20) : [] };
+  }) };
+}
+/** Opérations du classeur absentes du relevé de la banque alors que celui-ci couvre leur date. Chacune peut faire double emploi avec une ligne de la banque. */
+export function nonConfirmees(ops) {
+  const hist = e => e.cle.startsWith('hist|'), banque = (o, r) => (o.empreintes || []).filter(e => e.cle.startsWith(r + '|')), l = ops.filter(o => !o.supprime && !o.demo), pris = new Set(), res = [];
+  for (const r of ['perso', 'prepayee', 'joint']) {
+    const du = l.filter(o => releve(o) === r), d = du.flatMap(o => banque(o, r).map(e => e.date)).sort(); if (!d.length) continue;
+    const seules = du.filter(o => banque(o, r).length && !o.empreintes.some(hist));
+    for (const o of du) {
+      const e = (o.empreintes || []).find(hist); if (!e || banque(o, r).length || e.date < d[0] || e.date > d.at(-1)) continue;
+      const c = seules.filter(b => !pris.has(b) && b.montant === o.montant && ecartJours(b.date, o.date) <= 45).sort((a, b) => memeNom(b.marchand, o.marchand) - memeNom(a.marchand, o.marchand) || ecartJours(a.date, o.date) - ecartJours(b.date, o.date))[0];
+      if (c) pris.add(c); res.push({ o, b: c || null });
+    }
+  }
+  return res;
+}
+/** Réunit les deux : on garde l'opération du classeur, déjà classée, et la trace de la banque. */
+export const reunir = (o, b, maj) => ({ ...o, empreintes: [...o.empreintes, ...b.empreintes], bruts: [...(o.bruts || []), ...(b.bruts || [])], maj });
+/** Regroupe des mois qui se suivent : [[début, fin], …]. */
+export const suites = l => l.reduce((r, m) => { const d = r.at(-1); if (d && ajouterMois(d[1] + '-01', 1).slice(0, 7) === m) d[1] = m; else r.push([m, m]); return r; }, []);
+/** Annule un import : ce qu'il a créé disparaît, ce qu'il avait rapproché redevient comme avant. */
+export function annulerLot(ops, lot, maintenant) {
+  const supprimer = [], modifier = [];
+  for (const o of ops) {
+    if (!(o.empreintes || []).some(e => e.lot === lot)) continue;
+    const e = o.empreintes.filter(x => x.lot !== lot);
+    if (o.lot === lot && e.every(x => x.cle.startsWith('paypal|'))) supprimer.push(o.id);
+    else modifier.push({ ...o, ...Object.assign({}, ...o.empreintes.filter(x => x.lot === lot && x.avant).map(x => Object.fromEntries(COMPLETES.filter(k => JSON.stringify(o[k]) === JSON.stringify(x.apres[k])).map(k => [k, x.avant[k]])))), ...(e.length ? {} : { releve: undefined }), empreintes: e, bruts: (o.bruts || []).filter(x => x.lot !== lot), maj: maintenant });
+  }
+  return { supprimer, modifier };
+}
+export function modifier(o, champs, maintenant) {
+  const h = Object.keys(champs).filter(k => String(o[k] ?? '') !== String(champs[k] ?? '') && !['aVerifier', 'motif'].includes(k)).map(k => ({ t: maintenant, champ: k, avant: o[k] ?? '', apres: champs[k] ?? '' }));
+  return { ...o, ...champs, histo: [...(o.histo || []), ...h], maj: maintenant };
+}
+/** Fusion de deux jeux : la version la plus récente de chaque opération gagne. */
+export function fusionner(a, b) {
+  const m = new Map(a.map(o => [o.id, o]));
+  for (const o of b) if (!m.has(o.id) || m.get(o.id).maj < o.maj) m.set(o.id, o);
+  return [...m.values()];
+}
+export function versCSV(ops, comptes) {
+  const q = v => { let s = String(v ?? ''); if (/^[=+@\t\r]|^-(?![\d,]+$)/.test(s)) s = "'" + s; return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const T = ['Date', 'Commerçant', 'Montant', 'Nature', 'Catégorie', 'Sous-catégorie', 'Type', 'Pour qui', 'Contexte', 'Voyage', 'Compte', 'Moyen de paiement', 'Note', 'À vérifier', 'ID'];
+  return '\ufeff' + [T, ...ops.filter(o => !o.supprime).sort((a, b) => a.date < b.date ? -1 : 1).map(o => [o.date.split('-').reverse().join('/'), o.marchand, (o.montant / 100).toFixed(2).replace('.', ','),
+    NATURES[o.nature], o.cat, o.sous, o.type, o.pour.map(p => comptes[p] || p).join(' + '), o.contexte, o.voyage, comptes[o.compte] || o.compte, comptes[o.moyen] || o.moyen, o.note, o.aVerifier ? 'Oui' : 'Non', o.id])].map(l => l.map(q).join(';')).join('\r\n');
+}
+
+// ---------- Sauvegarde chiffrée ----------
+const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
+const deb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const cle = async (mdp, sel, n) => crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: sel, iterations: n },
+  await crypto.subtle.importKey('raw', new TextEncoder().encode(mdp), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+export async function chiffrer(objet, mdp) {
+  const sel = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), n = 600000;
+  const d = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cle(mdp, sel, n), new TextEncoder().encode(JSON.stringify(objet)));
+  return JSON.stringify({ application: 'mes-depenses', version: 1, iterations: n, sel: b64(sel), iv: b64(iv), donnees: b64(new Uint8Array(d)) });
+}
+export async function dechiffrer(texte, mdp) {
+  const f = JSON.parse(texte); if (f.application !== 'mes-depenses' || !(f.iterations <= 5e6)) throw Error('format');
+  const d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deb64(f.iv) }, await cle(mdp, deb64(f.sel), f.iterations), deb64(f.donnees));
+  return JSON.parse(new TextDecoder().decode(d));
+}
