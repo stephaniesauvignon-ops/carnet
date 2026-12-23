@@ -239,3 +239,6 @@ test('compléter un commerçant : début de mot, plus fréquents, types précéd
   a.equal(N.completerNom(m, 'rutta').length, 0);
   a.deepEqual(N.marchands([d('2026-01-01', 'MERCATO SETTIMO MILA', 'Alimentation'), d('2026-01-02', 'MERCATO SETTIMO MILAN ITA', 'Alimentation')]).map(x => [x.nom, x.n]), [['Mercato Settimo', 2]]); a.equal(N.completerNom(m, '')[0].nom, 'FRUTTA PROVA');
 });
+test('nom à chercher sur internet : sans code ni numéro', () => {
+  a.deepEqual(['SumUp *Bar Prova Milano ITA', 'CRF EXP MIL5048', 'PROVA MILANO MILANO IT 0012345'].map(N.aChercher), ['Bar Prova Milano', 'Carrefour Express', 'PROVA MILANO']);
+});

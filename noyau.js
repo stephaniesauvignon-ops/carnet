@@ -105,6 +105,11 @@ export function cleMarchand(l) {
 export const reglesAJour = regles => { const r = {}; for (const [k, v] of Object.entries(regles || {})) { const n = cleMarchand(k); if (n) r[n] = v; } return r; };
 const GENERIQUE = /amazon|amzn|^paypal|^altro$|^bonifico$|^pagamento$|^$/;
 export const estGenerique = l => GENERIQUE.test(cleMarchand(l));
+/** Nom à chercher sur internet : le commerçant et sa ville, sans numéro ni code. Vide si le libellé ne nomme personne. */
+export function aChercher(l) {
+  if (estGenerique(l)) return '';
+  return nomLisible(l).replace(/^\s*(sumup|zettle|sum|mgp|sp|paypal)\s*_?\s*\*\s*/i, '').replace(/\(?\bpaypal\b\)?/gi, ' ').replace(/\bcrf\b/gi, 'Carrefour').replace(/\bexp\b/gi, 'Express').replace(/\S*\d{3,}\S*/g, ' ').replace(/\b(?=\w*\d\w*\d)(?=\w*[a-z])\w{6,}\b/gi, ' ').replace(/\b(ITA|IT|NOTPROVIDED?)\b/gi, ' ').replace(/[*_|]+/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter((m, i, t) => t.findIndex(x => x.toLowerCase() === m.toLowerCase()) === i).join(' ').slice(0, 60);
+}
 
 /** Lit le texte collé d'une notification bancaire. */
 export function lireNotification(t) {

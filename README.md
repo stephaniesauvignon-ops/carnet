@@ -7,6 +7,7 @@ Ce dossier ne contient **aucune donnée personnelle**. Ne jamais y déposer de r
 - `noyau.js` : calculs, import, dédoublonnage, chiffrement (testés). `xlsx.js` : lecture des classeurs. `app.js` : écrans et stockage.
 - Les opérations sont dans le stockage du navigateur (IndexedDB), sur le téléphone uniquement et non chiffrées : c'est le verrouillage du téléphone qui les protège. Les sauvegardes, elles, sont chiffrées (AES-256).
 - `connect-src 'none'` interdit à la page d'envoyer des données par le réseau. `sw.js` permet l'usage hors connexion.
+- Les liens « Qui est-ce ? » ouvrent Google dans le navigateur : seul le nom du commerçant affiché y est transmis, et seulement quand on touche le lien.
 
 ## Règles de calcul
 - Dépenses nettes = dépenses − remboursements. Revenus, transferts et retraits d'espèces sont à part.
