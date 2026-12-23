@@ -5,7 +5,7 @@ const banque = (csv, compte = 'perso', regles = {}) => { const L = N.lireCSV(csv
 const CSV = 'Conto demo\nData operazione;Data valuta;Descrizione;Importo\n10/03/2026;11/03/2026;Bar Rossi;-2,50\n10/03/2026;11/03/2026;Bar Rossi;-2,50\n12/03/2026;12/03/2026;Esselunga;-1.234,56\n13/03/2026;13/03/2026;Ricarica carta prepagata;-100,00\n13/03/2026;13/03/2026;Commissione ricarica carta;-1,00\n';
 test('montants', () => { for (const [x, y] of [['1.234,56', 123456], ['-12,5', -1250], ['12.50', 1250], ['1,234.56', 123456], ['€ 1.234', 123400], ['(3,00)', -300], ['5,00-', -500], [-19.99, -1999], ['0.125', 13], ['abc', null], ['', null], ['12,', 1200]]) a.equal(N.lireMontant(x), y, x); });
 test('dates', () => { a.equal(N.lireDate('01/02/2026'), '2026-02-01'); a.equal(N.lireDate('31/02/2026'), null); a.equal(N.lireDate(46054), '2026-02-01'); a.equal(N.lireDate('1.2.26'), '2026-02-01'); });
-test('notification', () => { a.deepEqual(N.lireNotification('Pagamento di € 12,50 presso BAR ROSSI il 10/03'), { montant: 1250, marchand: 'BAR ROSSI' }); a.equal(N.lireNotification('Hai speso 1.200,00 EUR').montant, 120000); a.equal(N.lireNotification('bonjour').montant, null); });
+test('notification', () => { a.deepEqual(N.lireNotification('BAR PROVA\n23,50 € con Visa ••1234'), { montant: 2350, marchand: 'BAR PROVA' }); a.deepEqual(N.lireNotification('La tua banca\nPagamento carta autorizzato\nEUR 9,00'), { montant: 900, marchand: '' }); a.deepEqual(N.lireNotification('Pagamento di € 12,50 presso BAR ROSSI il 10/03'), { montant: 1250, marchand: 'BAR ROSSI' }); a.equal(N.lireNotification('Hai speso 1.200,00 EUR').montant, 120000); a.equal(N.lireNotification('bonjour').montant, null); });
 test('réimport identique : rien de nouveau, vrais achats répétés conservés', () => {
   const r = banque(CSV); a.equal(r.lignes.length, 5);
   const ops = N.appliquer(N.rapprocher([], r.lignes, 'banque'), 'l1', 'banque', T); a.equal(ops.length, 5);
@@ -231,4 +231,11 @@ test('remboursement relié : candidats classés, catégorie reprise, dépense ne
   a.deepEqual(N.candidats(l, l[0], 'remb').map(c => c.o.id), ['r']);
   const r = N.lier(l[3], [l[0]], T); a.deepEqual([r.nature, r.montant, r.cat, r.pour, r.voyage, r.lies], ['remboursement', 5000, 'Santé', ['enfant1'], 'V', ['a']]);
   a.deepEqual(N.liens([r]).get('a').map(x => x.id), ['r']); a.equal(N.ventiler([l[0], r], 'cat', { vue: 'tout', J: new Map() }).get('Santé'), 5000);
+});
+test('compléter un commerçant : début de mot, plus fréquents, types précédents', () => {
+  const d = (date, marchand, cat, pour = []) => ({ ...op({ date, montant: -100, marchand }), nature: 'depense', cat, pour });
+  const m = N.marchands([d('2026-01-01', 'FRUTTA PROVA', 'Alimentation', ['moi']), d('2026-02-01', 'FRUTTA PROVA', 'Alimentation'), d('2026-03-01', 'FRUTTA PROVA', 'Cadeaux'), d('2026-03-01', 'LA FRUTTERIA', 'Alimentation'), d('2026-03-01', 'BAR', '')]);
+  a.deepEqual(N.completerNom(m, 'frù').map(x => [x.nom, x.n, x.cats, x.pour]), [['FRUTTA PROVA', 3, ['Alimentation', 'Cadeaux'], ['moi']], ['LA FRUTTERIA', 1, ['Alimentation'], []]]);
+  a.equal(N.completerNom(m, 'rutta').length, 0);
+  a.deepEqual(N.marchands([d('2026-01-01', 'MERCATO SETTIMO MILA', 'Alimentation'), d('2026-01-02', 'MERCATO SETTIMO MILAN ITA', 'Alimentation')]).map(x => [x.nom, x.n]), [['Mercato Settimo', 2]]); a.equal(N.completerNom(m, '')[0].nom, 'FRUTTA PROVA');
 });

@@ -111,7 +111,7 @@ export function lireNotification(t) {
   const m = t.match(/(?:€|EUR(?:O)?)\s*(-?\d[\d.,]*\d|\d)/i) || t.match(/(-?\d[\d.,]*\d|\d)\s*(?:€|EUR(?:O)?)/i);
   const c = m && lireMontant(m[1]);
   const p = t.match(/(?:presso|c\/o|a favore di|chez|\bda)\s+(.+?)(?=\s+(?:il|in data|del|con|alle|le)\b|[,;\n]|\.\s|\.?$)/i);
-  return { montant: c ? Math.abs(c) : null, marchand: p ? p[1].trim().slice(0, 60) : '' };
+  return { montant: c ? Math.abs(c) : null, marchand: (p ? p[1] : c ? t.split('\n').map(x => x.trim()).find(x => x && !/\d[.,]\d|€|\bEUR|pagament|paiement|carta|banca|bank|speso|addebito|autorizza|operazione|notific/i.test(x)) || '' : '').trim().slice(0, 60) };
 }
 
 export const signer = (nature, cents, ancien = -1) => {
@@ -383,6 +383,25 @@ export function suggerer(l, regles) {
   return i ? { cat: i[1], sur: false } : null;
 }
 
+/** Commerçants déjà vus : nom le plus récent, nombre d'achats, types d'achat du plus fréquent au moins fréquent, dernières personnes. */
+export function marchands(ops) {
+  const g = new Map();
+  for (const o of ops) if (!o.supprime && o.nature === 'depense' && !estGenerique(o.marchand)) { const k = cleMarchand(o.marchand); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  // Variantes d'un même magasin (« prova settimo mila », « prova settimo milan ita ») : mêmes deux premiers mots.
+  const deux = k => { const w = k.split(' '); return w[0].length >= 4 && w[1]?.length >= 4 ? w[0] + ' ' + w[1] : ''; }, v = new Map();
+  for (const k of g.keys()) { const d = deux(k); if (d) (v.get(d) || v.set(d, []).get(d)).push(k); }
+  const titres = new Map();
+  for (const [d, ks] of v) if (ks.length > 1) { const l = ks.flatMap(k => g.get(k)); ks.forEach(k => g.delete(k)); g.set(d, l); titres.set(d, d.replace(/\b[a-z]/g, x => x.toUpperCase())); }
+  return [...g].map(([k, l]) => {
+    l.sort((a, b) => a.date < b.date ? 1 : -1); const c = new Map(); for (const o of l) if (o.cat) c.set(o.cat, (c.get(o.cat) || 0) + 1);
+    return { k, nom: titres.get(k) || nomLisible(l[0].marchand), n: l.length, dernier: l[0].date, cats: [...c].sort((a, b) => b[1] - a[1]).map(x => x[0]), pour: l.find(o => o.pour.length)?.pour || [] };
+  });
+}
+/** Commerçants dont un mot commence par le texte tapé (tous si rien n'est tapé) : ceux dont le nom commence ainsi d'abord, puis les plus fréquents. */
+export function completerNom(l, texte) {
+  const q = sansAccent(texte).trim(), p = m => sansAccent(m.nom).startsWith(q) ? 1 : 0;
+  return l.filter(m => !q || (' ' + sansAccent(m.nom)).includes(' ' + q)).sort((a, b) => p(b) - p(a) || b.n - a.n || (a.dernier < b.dernier ? 1 : -1));
+}
 /** Habitudes tirées des opérations déjà classées : seulement les commerçants vus au moins 2 fois, toujours dans la même catégorie. */
 export function habitudes(ops) {
   const g = new Map(), r = {};
