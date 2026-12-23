@@ -442,6 +442,32 @@ export function controler(lignes) {
     if (vus.has(k) && o.nature !== 'transfert' && !o.motif) signale(o, 'double'); vus.add(k);
   }
 }
+/** Remboursements liés à chaque dépense : identifiant de la dépense → remboursements. */
+export function liens(ops) {
+  const m = new Map(); for (const o of ops) if (!o.supprime && o.nature === 'remboursement') for (const i of o.lies || []) (m.get(i) || m.set(i, []).get(i)).push(o);
+  return m;
+}
+/** Dépenses qu'un remboursement peut concerner (sens 'dep'), ou rentrées d'argent qui peuvent rembourser une dépense (sens 'remb'). Même montant, puis moitié, puis nom commun, puis date proche. */
+export function candidats(ops, o, sens) {
+  const M = Math.abs(o.montant), jour = x => (Date.parse(x) - Date.parse(o.date)) / 864e5, mots = x => new Set(sansAccent([x.marchand, x.note, texteBanque(x)].join(' ')).match(/[a-z]{5,}/g) || []), vide = new Set(['bonifico', 'favore', 'vostro', 'disposto', 'mitt', 'benef', 'pagamento', 'carta', 'effettuato', 'mediante', 'milano', 'presso', 'paypal', 'causale', 'accredito', 'istantaneo']), W = [...mots(o)].filter(w => !vide.has(w)), L = liens(ops), r = [], nb = new Map(), lus = new Map(ops.map(x => [x, x.supprime ? new Set() : mots(x)]));
+  for (const m of lus.values()) for (const w of W) if (m.has(w)) nb.set(w, (nb.get(w) || 0) + 1);
+  const utiles = W.filter(w => nb.get(w) <= 12); // un mot partout (mon propre nom) n'indique rien
+  for (const x of ops) {
+    if (x.supprime || x.id === o.id || x.demo !== o.demo && (x.demo || o.demo)) continue;
+    const j = jour(x.date), m = Math.abs(x.montant);
+    if (sens === 'dep' ? x.nature !== 'depense' || x.compte === 'partenaire' || j > 5 || j < -180 : x.montant <= 0 || !['revenu', 'remboursement', 'transfert'].includes(x.nature) || x.motif === 'paypal' || estRecharge(x) || j < -5 || j > 180) continue;
+    const dep = sens === 'dep' ? m : M, rem = sens === 'dep' ? M : m, egal = dep === rem, moitie = Math.abs(dep - 2 * rem) <= 1, commun = utiles.some(w => lus.get(x).has(w));
+    if (!egal && !moitie && !commun && (sens === 'dep' ? dep < rem : rem > dep)) continue;
+    const deja = sens === 'dep' ? L.has(x.id) : (x.lies || []).length > 0;
+    r.push({ o: x, indice: egal ? 'même montant' : moitie ? (sens === 'dep' ? 'le double du remboursement' : 'la moitié') : commun ? 'un mot en commun' : '', p: (egal ? 100 : 0) + (moitie ? 70 : 0) + (commun ? 40 : 0) - Math.abs(j) / 3 - (deja ? 60 : 0) });
+  }
+  return r.sort((a, b) => b.p - a.p);
+}
+/** Le remboursement reprend le type d'achat, les personnes et le voyage de la dépense (la plus grosse s'il y en a plusieurs). */
+export function lier(r, deps, maj) {
+  const d = [...deps].sort((a, b) => a.montant - b.montant)[0]; if (!d) return modifier(r, { lies: [] }, maj);
+  return modifier(r, { nature: 'remboursement', montant: Math.abs(r.montant), lies: deps.map(x => x.id), cat: d.cat, sous: d.sous || '', pour: [...d.pour], voyage: d.voyage || '', contexte: d.contexte || '', aVerifier: false, motif: '' }, maj);
+}
 /** Opérations en attente que l'application sait déjà classer : « connu » (commerçant déjà classé par toi) ou « idée » (d'après le nom). */
 export function propositions(ops, regles) {
   const H = { ...habitudes(ops), ...reglesAJour(regles) }, g = new Map();

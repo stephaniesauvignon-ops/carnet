@@ -224,3 +224,11 @@ test('même commerçant écrit autrement, et opérations en attente reconnues', 
   const r = N.propositions([p('Salone Prova Via Pe'), p('PIZZERIA NUOVA'), p('BOH'), p('Salone Prova', { motif: 'double' }), p('SALONE PROVA', { aVerifier: false })], { [k]: { cat: 'Beauté / soins', sous: '', pour: ['moi'] } });
   a.deepEqual(r.map(g => [g.sur, g.cat, g.l.map(o => o.id)]), [[true, 'Beauté / soins', ['Salone Prova Via Pe']], [false, 'Restaurants et cafés', ['PIZZERIA NUOVA']]]);
 });
+test('remboursement relié : candidats classés, catégorie reprise, dépense nette juste', () => {
+  const d = (id, date, montant, marchand, x = {}) => ({ ...op({ date, montant, marchand }), id, pour: [], cat: '', nature: 'depense', ...x });
+  const l = [d('a', '2026-03-01', -10000, 'Dott Prova', { cat: 'Santé', pour: ['enfant1'], voyage: 'V' }), d('b', '2026-03-02', -5000, 'Negozio'), d('c', '2026-03-03', -900, 'Bar'), d('r', '2026-03-10', 5000, 'Conjoint', { nature: 'revenu' }), d('s', '2026-03-12', 290000, 'Salaire', { nature: 'revenu' }), d('p', '2026-03-01', -5000, 'X', { compte: 'partenaire' })];
+  a.deepEqual(N.candidats(l, l[3], 'dep').map(c => [c.o.id, c.indice]), [['b', 'même montant'], ['a', 'le double du remboursement']]);
+  a.deepEqual(N.candidats(l, l[0], 'remb').map(c => c.o.id), ['r']);
+  const r = N.lier(l[3], [l[0]], T); a.deepEqual([r.nature, r.montant, r.cat, r.pour, r.voyage, r.lies], ['remboursement', 5000, 'Santé', ['enfant1'], 'V', ['a']]);
+  a.deepEqual(N.liens([r]).get('a').map(x => x.id), ['r']); a.equal(N.ventiler([l[0], r], 'cat', { vue: 'tout', J: new Map() }).get('Santé'), 5000);
+});

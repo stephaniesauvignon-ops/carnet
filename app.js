@@ -29,7 +29,14 @@ const tx = (mode, f) => ESSAI ? Promise.resolve() : new Promise((ok, non) => { c
 let ops = [], C = {};
 const CONF = () => ({ cats: structuredClone(N.CATEGORIES), v: 5, membres: N.MEMBRES.map(m => m.id), contextes: [...N.CONTEXTES], regles: {}, lots: [], prevus: [], ecartes: [], dernier: { compte: 'perso', moyen: 'cb' }, libelles: { ...Object.fromEntries([...N.COMPTES, ...N.MOYENS, ...N.MEMBRES].map(c => [c.id, c.nom])), ...JSON.parse(document.documentElement.dataset.noms || '{}') }, sauvegarde: null, modifs: 0 });
 /** Écrit d'abord sur le disque, puis en mémoire : l'écran ne montre jamais ce qui n'est pas enregistré. */
+/** Un remboursement relié garde le type d'achat, les personnes et le voyage de sa dépense, même modifiée plus tard. */
+function suivent(mod) {
+  const M = new Map(mod.map(o => [o.id, o])), av = new Map(ops.map(o => [o.id, o])), r = new Map(), sig = o => [o.cat, o.sous || '', [...(o.pour || [])].sort(), o.voyage || ''].join('|');
+  for (const o of mod) if (o.nature === 'depense' && av.has(o.id) && liensDe(o.id).length && sig(av.get(o.id)) !== sig(o)) for (const x of liensDe(o.id)) if (!M.has(x.id) && !r.has(x.id)) r.set(x.id, N.lier(x, x.lies.map(i => M.get(i) || av.get(i)).filter(d => d && !d.supprime), maintenant()));
+  return [...r.values()];
+}
 async function ecrire(mod = [], sup = [], conf = C) {
+  mod = [...mod, ...suivent(mod)];
   conf.modifs += mod.filter(o => !o.demo).length + sup.length;
   try { await tx('readwrite', (o, d) => { mod.forEach(x => o.put(x)); sup.forEach(i => o.delete(i)); d.put(conf, 'conf'); }); }
   catch (e) { toast("Enregistrement impossible : l'espace du téléphone est peut-être plein."); throw e; }
@@ -58,7 +65,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '29, du 23 décembre 2026';
+const VERSION = '30, du 23 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, passes: new Set(), an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null, voy: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -70,7 +77,7 @@ const tuiles = (a, prop, id = '') => `<div class="cats">${C.cats.filter(c => !c.
 const choixPour = (a, l, extra = '') => `<div class="pour" role="group" aria-label="Pour qui">${[...C.membres.map(m => [m, nomC(m), l.includes(m)]), ['couple', nomC('couple'), N.enCouple(l)], ['tous', 'Tous', C.membres.every(m => l.includes(m))]].map(([i, n, x]) => `<button type="button" data-a="${a}" data-v="${h(i)}" ${extra} aria-pressed="${x}">${h(n)}</button>`).join('')}</div>`;
 const basculer = (l, v) => v === 'couple' ? (N.enCouple(l) ? [] : ['moi', 'conjoint']) : v === 'tous' ? (C.membres.every(m => l.includes(m)) ? [] : [...C.membres]) : C.membres.filter(m => l.includes(m) !== (m === v));
 const icoOp = o => ico({ revenu: 'entree', transfert: 'echange', contribution: 'echange', retrait: 'billet' }[o.nature] || cat(o.cat)?.ico || (o.nature === 'remboursement' ? 'entree' : 'rond'));
-const ligneOp = o => `<button class="op${['depense', 'remboursement'].includes(o.nature) ? '' : ' neutre'}" data-a="op" data-id="${h(o.id)}">${icoOp(o)}<span><strong>${h(N.nomLisible(o.marchand) || nomCat(o.cat) || N.NATURES[o.nature])}</strong><small>${h([['depense', 'remboursement'].includes(o.nature) ? nomCat(o.cat) || 'À classer' : N.NATURES[o.nature], o.sous, nomsPour(o.pour), o.compte === 'partenaire' ? 'payé par ' + nomC('conjoint') : '', o.voyage].filter(Boolean).join(' · '))}${o.aVerifier ? ' · à vérifier' : ''}</small></span><span class="m">${o.montant > 0 ? '+' : ''}${eur(o.montant)}</span></button>`;
+const ligneOp = o => `<button class="op${['depense', 'remboursement'].includes(o.nature) ? '' : ' neutre'}" data-a="op" data-id="${h(o.id)}">${icoOp(o)}<span><strong>${h(N.nomLisible(o.marchand) || nomCat(o.cat) || N.NATURES[o.nature])}</strong><small>${h([['depense', 'remboursement'].includes(o.nature) ? nomCat(o.cat) || 'À classer' : N.NATURES[o.nature], o.sous, nomsPour(o.pour), o.compte === 'partenaire' ? 'payé par ' + nomC('conjoint') : '', o.voyage, o.nature === 'depense' && liensDe(o.id).length ? 'remboursée ' + eur(liensDe(o.id).reduce((s, x) => s + x.montant, 0)) : ''].filter(Boolean).join(' · '))}${o.aVerifier ? ' · à vérifier' : ''}</small></span><span class="m">${o.montant > 0 ? '+' : ''}${eur(o.montant)}</span></button>`;
 
 // ---------- Écrans ----------
 const nbVerif = () => groupes().length;
@@ -149,7 +156,7 @@ function vVerifier() {
   const act = (a, x) => `<button class="plein" data-a="grp" data-id="${h(k)}" data-n="${a}">${x}</button>`;
   const rapide = o.motif === 'joint' ? act('contribution', "Oui, c'est un versement au compte joint") : o.motif === 'paypal' ? act('transfert', `Oui, c'est un transfert${l.length > 1 ? ` (${l.length})` : ''}`) + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Non, garder en revenu</button>`
     : o.motif === 'credit' ? act('contribution:partenaire', `De ${h(nomC('conjoint'))}`) + act('contribution:perso', 'De moi') + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Ni l'un ni l'autre</button>`
-    : o.motif === 'double' ? act('ok', 'Deux vrais achats, garder') + `<button class="bord danger" data-a="grp" data-id="${h(k)}" data-n="sup">C'est un doublon, supprimer celui-ci</button>` : o.motif === 'separer' ? '' : o.nature === 'revenu' && !o.motif ? (N.sansAccent(o.marchand).includes(N.sansAccent(nomC('conjoint'))) ? act('transfert', `De ${h(nomC('conjoint'))} : pas un revenu`) + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Garder « Revenu »</button>` : act('ok', 'Garder « Revenu »') + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="transfert">Pas un revenu : argent déplacé</button>`) : o.cat || o.nature !== 'depense' ? act('ok', `Garder « ${h(o.nature === 'depense' ? nomCat(o.cat) : N.NATURES[o.nature])} »`) : '';
+    : o.motif === 'double' ? act('ok', 'Deux vrais achats, garder') + `<button class="bord danger" data-a="grp" data-id="${h(k)}" data-n="sup">C'est un doublon, supprimer celui-ci</button>` : o.motif === 'separer' ? '' : o.nature === 'revenu' && !o.motif ? (N.sansAccent(o.marchand).includes(N.sansAccent(nomC('conjoint'))) ? act('transfert', `De ${h(nomC('conjoint'))} : pas un revenu`) + `<button class="bord" data-a="rembourse" data-id="${h(k)}">C'est un remboursement</button><button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Garder « Revenu »</button>` : act('ok', 'Garder « Revenu »') + `<button class="bord" data-a="rembourse" data-id="${h(k)}">C'est un remboursement</button><button class="bord" data-a="grp" data-id="${h(k)}" data-n="transfert">Pas un revenu : argent déplacé</button>`) : o.cat || o.nature !== 'depense' ? act('ok', `Garder « ${h(o.nature === 'depense' ? nomCat(o.cat) : N.NATURES[o.nature])} »`) : '';
   const s = !o.cat || o.motif ? N.suggerer(o.marchand, C.regles)?.cat : o.cat;
   return `<div class="corps">${enteteVerif()}${nc > 1 ? `<div class="carte"><p class="motif">${nc} dépenses sont marquées « Carburant » par erreur dans ton classeur.</p><p><small>L'application retire ce mot et propose une catégorie d'après le nom du commerçant, sinon « À classer ». Tes propres réponses ne changent pas.</small></p><div class="pile"><button class="plein" data-a="carburant">Corriger d'un coup</button></div></div>` : ''}${np > 2 ? `<button class="bord" data-a="propositions" style="margin-bottom:10px">${np} opérations que je sais classer : voir la liste</button>` : ''}<small>${n} opération${n > 1 ? 's' : ''}, regroupée${n > 1 ? 's' : ''} en ${G.length} question${G.length > 1 ? 's' : ''}. Les plus gros montants d'abord.</small>
   <div class="carte"><h2>${h(N.nomLisible(o.marchand) || 'Sans nom')}</h2><p><b>${eur(t)}</b> · ${periodeGroupe(l)}<br><small>${h(nomC(o.compte))} · ${h(nomC(o.moyen))}${o.type ? ' · ' + h(o.type) : ''}</small></p>${causale(l)}${o.motif ? `<p class="motif">${N.MOTIFS[o.motif]}</p>` : ''}
@@ -307,14 +314,32 @@ function vReglages() {
 }
 
 // ---------- Feuilles ----------
-const lisible = (c, v) => (c === 'montant' ? eur(v) : c === 'pour' ? nomsPour(v || []) : c === 'cat' ? nomCat(v) : c === 'nature' ? N.NATURES[v] : c === 'compte' || c === 'moyen' ? nomC(v) : v) || 'vide';
-function feuilleOp(id) {
-  const o = ops.find(x => x.id === id); if (!o) return;
+const lisible = (c, v) => (c === 'montant' ? eur(v) : c === 'pour' ? nomsPour(v || []) : c === 'lies' ? `${v?.length || 0} dépense(s)` : c === 'cat' ? nomCat(v) : c === 'nature' ? N.NATURES[v] : c === 'compte' || c === 'moyen' ? nomC(v) : v) || 'vide';
+let cacheLiens = [null, null];
+const liensDe = id => { if (cacheLiens[0] !== ops) cacheLiens = [ops, N.liens(ops)]; return cacheLiens[1].get(id) || []; };
+/** Bloc « remboursement » d'une fiche. E.lien garde les cases cochées pendant la recherche. */
+function blocLien(o, nature) {
+  const sens = nature === 'remboursement' ? 'dep' : nature === 'depense' && o.compte !== 'partenaire' ? 'remb' : null; if (!sens) { E.lien = null; return ''; }
+  if (E.lien?.id !== o.id || E.lien.sens !== sens) E.lien = { id: o.id, sens, q: '', ids: new Set((sens === 'dep' ? o.lies || [] : liensDe(o.id).map(x => x.id)).filter(i => ops.some(x => x.id === i && !x.supprime))) };
+  const base = nature === 'remboursement' ? { ...o, montant: Math.abs(o.montant) } : o;
+  return `<details class="lien-bloc"${sens === 'dep' || E.lien.ids.size ? ' open' : ''}><summary>${sens === 'dep' ? 'Quelle dépense est remboursée ?' : `Quelqu'un l'a remboursée ?${E.lien.ids.size ? ` (${E.lien.ids.size})` : ''}`}</summary><p class="doux">${sens === 'dep' ? "Coche-la : le type d'achat, les personnes et le voyage sont repris. Plusieurs choix possibles." : "Coche l'argent reçu : il deviendra un remboursement de cette dépense."}</p><input id="qlien" type="search" placeholder="Chercher un nom ou un montant" aria-label="Chercher" value="${h(E.lien.q)}"><div id="llien">${listeLien(base)}</div></details>`;
+}
+function listeLien(o) {
+  const { sens, ids, q } = E.lien, mis = ops.filter(x => ids.has(x.id)), C0 = N.candidats(ops, o, sens), ind = new Map(C0.map(c => [c.o.id, c.indice]));
+  const large = x => !x.supprime && x.id !== o.id && (sens === 'dep' ? x.nature === 'depense' && x.compte !== 'partenaire' : x.montant > 0 && ['revenu', 'remboursement', 'transfert'].includes(x.nature));
+  const l = (q.trim() ? N.chercher(ops.filter(large), q).sort((a, b) => a.date < b.date ? 1 : -1) : C0.map(c => c.o)).filter(x => !ids.has(x.id)).slice(0, q.trim() ? 15 : 6), som = mis.reduce((s, x) => s + Math.abs(x.montant), 0);
+  const li = x => `<label class="choix-l"><input type="checkbox" data-lien="${h(x.id)}"${ids.has(x.id) ? ' checked' : ''}><span><b>${h(N.nomLisible(x.marchand) || nomCat(x.cat) || 'Sans nom')}</b><small>${h([jourFr(x.date, { day: 'numeric', month: 'short', year: 'numeric' }), sens === 'dep' ? nomCat(x.cat) || 'À classer' : N.NATURES[x.nature], nomsPour(x.pour), ind.get(x.id)].filter(Boolean).join(' · '))}</small></span><b>${eur(Math.abs(x.montant))}</b></label>`;
+  const M = Math.abs(o.montant), autres = sens === 'dep' && new Set(mis.map(x => x.cat)).size > 1;
+  return `${mis.map(li).join('')}${mis.length ? `<p><small>${sens === 'dep' ? `Dépense${mis.length > 1 ? 's' : ''} : ${eur(som)}, remboursé : ${eur(M)}.${som > M ? ` Reste à ta charge : <b>${eur(som - M)}</b>.` : ''}${autres ? " Ces dépenses n'ont pas le même type d'achat : tout le remboursement ira dans celui de la plus grosse." : ''}` : `Remboursé : ${eur(som)}. ${M > som ? `Reste à ta charge : <b>${eur(M - som)}</b>.` : ''}`}</small></p>` : ''}${l.map(li).join('') || (mis.length ? '' : `<p class="doux">Rien trouvé${q.trim() ? '' : " d'évident. Cherche par nom ou par montant"}.</p>`)}`;
+}
+function feuilleOp(id, nature) {
+  const o = ops.find(x => x.id === id); if (!o) return; const nat = nature || o.nature; E.lien = null;
   const catP = E.detail && o.aVerifier && N.propositions(ops, C.regles).find(g => g.k === E.detail.k)?.cat || o.cat, c = cat(catP), voyages = [...new Set(ops.map(x => x.voyage).filter(Boolean))];
   ouvrirFeuille(`${titre('Modifier')}${causale([o])}<form id="fop" autocomplete="off" data-id="${h(id)}"><div class="duo"><label>Montant (€)<input name="montant" inputmode="decimal" required value="${(Math.abs(o.montant) / 100).toFixed(2).replace('.', ',')}"></label><label>Date<input name="date" type="date" required value="${o.date}"></label></div>
   <label>Commerçant<input name="marchand" value="${h(o.marchand)}"></label><label>Type d'achat<select name="cat">${options(C.cats.map(x => [x.id, x.nom]), catP, 'À classer')}</select></label><label>Détail du type<input name="sous" list="dsous" value="${h(o.sous)}"></label><datalist id="dsous">${(c?.subs || []).map(s => `<option value="${h(s)}">`).join('')}</datalist>
   <fieldset><legend>Pour qui</legend>${C.membres.map(m => `<label><input type="checkbox" name="pour" value="${h(m)}"${o.pour.includes(m) ? ' checked' : ''}>${h(nomC(m))}</label>`).join('')}</fieldset>
-  <div class="duo"><label>Contexte<select name="contexte">${options(C.contextes, o.contexte, 'Non précisé')}</select></label><label>Nature<select name="nature">${options(Object.entries(N.NATURES), o.nature)}</select></label><label>Qui paie<select name="compte">${options(comptes(), o.compte)}</select></label><label>Comment<select name="moyen">${options(moyens(), o.moyen)}</select></label></div>
+  <div class="duo"><label>Contexte<select name="contexte">${options(C.contextes, o.contexte, 'Non précisé')}</select></label><label>Nature<select name="nature">${options(Object.entries(N.NATURES), nat)}</select></label><label>Qui paie<select name="compte">${options(comptes(), o.compte)}</select></label><label>Comment<select name="moyen">${options(moyens(), o.moyen)}</select></label></div>
+  <div id="liens">${blocLien(o, nat)}</div>
   ${!['depense', 'contribution'].includes(o.nature) ? '' : planDe(o) ? `<p>Se répète : ${N.FREQUENCES[planDe(o).freq][0].toLowerCase()}. <button type="button" class="lien" data-a="prevu" data-id="${h(planDe(o).id)}">Voir la programmation</button></p>` : champsFreq('', '')}
   <label>Voyage ou séjour<input name="voyage" list="dvoy" value="${h(o.voyage)}"></label><datalist id="dvoy">${voyages.map(v => `<option value="${h(v)}">`).join('')}</datalist><label>Type (abonnement mensuel, ponctuel…)<input name="type" value="${h(o.type)}"></label><label>Note<textarea name="note" rows="2">${h(o.note)}</textarea></label>
   <div class="pile"><button class="plein">Enregistrer</button><button type="button" class="bord danger" data-a="supprimer" data-id="${h(id)}">Supprimer</button></div></form>
@@ -443,7 +468,7 @@ const A = {
   precision: d => { $('#toast').className = ''; feuillePrecision(d.id); },
   preciserPour: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { pour: basculer(o.pour, d.v) }, maintenant()); apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
   preciser: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { [d.k]: o[d.k] === d.v ? '' : d.v }, maintenant()); if (d.k === 'sous') apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
-  op: d => feuilleOp(d.id), fermer: () => { if (E.detail) return $('#fop') && E.detail.plusieurs ? feuilleDetail() : feuillePropositions(E.detail.y); const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
+  op: d => feuilleOp(d.id), rembourse: d => { const g = groupes().find(x => x.k === d.id); if (!g) return; if (g.l.length > 1) { E.serie = g.k; feuilleGroupe(g); toast('Choisis le virement, puis mets « Remboursement » dans Nature.'); } else feuilleOp(g.l[0].id, 'remboursement'); }, fermer: () => { if (E.detail) return $('#fop') && E.detail.plusieurs ? feuilleDetail() : feuillePropositions(E.detail.y); const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
   supprimer: async d => { const o = ops.find(x => x.id === d.id); annulation = { mod: [o], sup: [] }; await ecrire([{ ...o, supprime: true, maj: maintenant() }]); rendre(true); revenir(); toast('Opération supprimée', [['annuler', 'Annuler', '']]); },
   propositions: () => { E.tri = {}; feuillePropositions(); },
   propdet: d => { const g = N.propositions(ops, C.regles).find(g => g.k === d.id); if (!g) return; E.detail = { k: g.k, plusieurs: g.l.length > 1, y: feuille.scrollTop }; g.l.length > 1 ? feuilleDetail() : feuilleOp(g.l[0].id); },
@@ -475,7 +500,7 @@ const A = {
   saute: async d => { const p = C.prevus.find(x => x.id === d.id); await majPrevus(changer(d.id, { sautes: [...(p.sautes || []), d.v] })); rendre(true); },
   paye: async d => { const p = C.prevus.find(x => x.id === d.id), t = maintenant(), dep = p.nature === 'depense', o = { id: N.nouvelId(), date: d.v, montant: -p.montant, nature: p.nature, compte: p.compte, moyen: p.moyen, marchand: p.nom, cat: dep ? p.cat : '', sous: p.sous || '', type: '', pour: dep ? [...p.pour] : [], contexte: '', voyage: '', note: '', aVerifier: dep && !p.cat, motif: '', prevu: p.id, empreintes: [], bruts: [], histo: [], cree: t, maj: t, ...(p.demo ? { demo: true } : {}) }; await ecrire([o]); annulation = { mod: [], sup: [o.id] }; rendre(true); toast(`${eur(p.montant)} enregistré`, [['annuler', 'Annuler', '']]); },
   couverture: () => feuilleCouverture(), doublons: () => feuilleDoublons(),
-  reunir: async d => { const o = ops.find(x => x.id === d.id), b = ops.find(x => x.id === d.v); annulation = { mod: [o, b], sup: [] }; await ecrire([N.reunir(o, b, maintenant())], [b.id]); feuilleDoublons(); toast('Comptée une seule fois', [['annuler', 'Annuler', '']]); },
+  reunir: async d => { const o = ops.find(x => x.id === d.id), b = ops.find(x => x.id === d.v); annulation = { mod: [o, b], sup: [] }; const l = ops.filter(x => x.lies?.includes(b.id)), t = maintenant(); annulation.mod.push(...l); await ecrire([N.reunir(o, b, t), ...l.map(x => ({ ...x, lies: x.lies.map(i => i === b.id ? o.id : i), maj: t }))], [b.id]); feuilleDoublons(); toast('Comptée une seule fois', [['annuler', 'Annuler', '']]); },
   ficheRetour: () => { E.fiche = null; rendre(); vue.scrollTop = E.yAna; }, versFiche: () => { E.fiche ??= E.filtre?.retour; E.onglet = 'analyse'; E.pourCat = null; rendre(); },
   ficheCompte: d => { E.fiche.compte = E.fiche.compte === d.id ? '' : d.id; rendre(true); }, ficheQui: d => { E.fiche.qui = E.fiche.qui === d.id ? '' : d.id; rendre(true); },
   ficheRep: d => { E.fiche.rep = !!d.id; if (E.fiche.qui !== 'Non précisé') E.fiche.qui = ''; rendre(true); },
@@ -522,7 +547,7 @@ feuille.addEventListener('keydown', e => {
 });
 feuille.addEventListener('cancel', e => { if (modifiee) e.preventDefault(); else if (E.detail) { e.preventDefault(); A.fermer(); } });
 feuille.addEventListener('close', () => { E.detail = null; });
-document.addEventListener('input', e => { if (e.target.form?.id === 'fprevu') $('#resume').textContent = resumePrevu(lirePrevu(new FormData(e.target.form))); if (e.target.id === 'q') { E.q = e.target.value; E.max = 100; $('#liste').innerHTML = listeOps(); } });
+document.addEventListener('input', e => { if (e.target.form?.id === 'fprevu') $('#resume').textContent = resumePrevu(lirePrevu(new FormData(e.target.form))); if (e.target.id === 'qlien') { E.lien.q = e.target.value; const f = e.target.form, o = ops.find(x => x.id === E.lien.id); $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) }); } if (e.target.id === 'q') { E.q = e.target.value; E.max = 100; $('#liste').innerHTML = listeOps(); } });
 document.addEventListener('change', e => {
   const c = e.target, vk = c.dataset.voy ?? c.dataset.voyn;
   if (c.name === 'k' && c.form?.id === 'fprop') return trier(c.value, { off: !c.checked });
@@ -541,6 +566,13 @@ document.addEventListener('change', e => {
   else if (t.id === 'fdebut' || t.id === 'ffin' || t.id === 'fcompte' || t.id === 'fmoyen' || t.id === 'fnature') { (E.filtre ??= {})[t.id.slice(1)] = t.value; $('#liste').innerHTML = listeOps(); }
   else if (t.id === 'm-inv') { E.imp.inverser = t.checked; feuilleImport(); }
   else if (t.dataset.m) { const m = E.imp.m, k = t.dataset.m, v = t.value === '' ? null : +t.value; E.imp.separer.clear(); if (k === 'ligne') m.ligne = Math.max(0, v - 1); else if (k === 'libelle') m.libelles = v == null ? [] : [v]; else m[k] = v; m.note = 0; feuilleImport(); }
+  else if (t.name === 'nature' && t.form?.id === 'fop') $('#liens').innerHTML = blocLien(ops.find(x => x.id === t.form.dataset.id), t.value);
+  else if (t.dataset.lien) {
+    const f = t.form, K = E.lien, o = ops.find(x => x.id === K.id); t.checked ? K.ids.add(t.dataset.lien) : K.ids.delete(t.dataset.lien);
+    const d = K.sens === 'dep' && ops.filter(x => K.ids.has(x.id)).sort((a, b) => a.montant - b.montant)[0];
+    if (d) { f.cat.value = d.cat; f.sous.value = d.sous || ''; f.voyage.value = d.voyage || ''; if (d.contexte) f.contexte.value = d.contexte; f.querySelectorAll('[name=pour]').forEach(c => { c.checked = d.pour.includes(c.value); }); }
+    $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) });
+  }
   else if (t.name === 'cat' && t.form?.id === 'fop') $('#dsous').innerHTML = (cat(t.value)?.subs || []).map(s => `<option value="${h(s)}">`).join('');
 });
 /** Liste des opérations derrière la fiche, avec les mêmes filtres et les mêmes années. */
@@ -560,10 +592,15 @@ const S = {
   fchamp: (f, d) => { const v = d.get('v').trim(); if (f.dataset.k === 'date') E.s.date = v === aujourdhui() ? '' : v; else E.s.marchand = v; feuille.close(); rendre(); },
   fnotif: (f, d) => { remplir(d.get('t')); feuille.close(); rendre(); },
   fop: async (f, d) => {
-    const o = ops.find(x => x.id === f.dataset.id), { freq, finRep, ...v } = { ...Object.fromEntries(d), pour: d.getAll('pour') }, m = N.lireMontant(v.montant); if (!m) return toast('Ce montant est illisible.');
-    const y = N.modifier(o, { ...v, montant: N.signer(v.nature, m, o.montant), aVerifier: (v.nature === 'depense' && !v.cat), motif: '' }, maintenant()); if (y.cat !== o.cat || y.sous !== o.sous || String(y.pour) !== String(o.pour)) apprendre(y, C.regles);
+    const o = ops.find(x => x.id === f.dataset.id), { freq, finRep, ...v } = { ...Object.fromEntries(d), pour: d.getAll('pour') }, m = N.lireMontant(v.montant), t = maintenant(), K = E.lien?.id === o.id ? E.lien : null; if (!m) return toast('Ce montant est illisible.');
+    const y = N.modifier(o, { ...v, ...(v.nature === 'remboursement' && K?.sens === 'dep' ? { lies: [...K.ids] } : o.lies?.length ? { lies: [] } : {}), montant: N.signer(v.nature, m, o.montant), aVerifier: (v.nature === 'depense' && !v.cat), motif: '' }, maintenant()); if (y.cat !== o.cat || y.sous !== o.sous || String(y.pour) !== String(o.pour)) apprendre(y, C.regles);
     if (freq && ['depense', 'contribution'].includes(y.nature)) y.prevu = creerPrevu(y, freq, finRep);
-    await ecrire([y]); annulation = { mod: [o], sup: [], prevu: freq ? y.prevu : undefined }; rendre(true); revenir(); toast(freq ? 'Modifié et programmé' : 'Modifié', [['annuler', 'Annuler', '']]);
+    const av = [o], ap = [y];
+    if (v.nature === 'depense' && K?.sens === 'remb') { // l'argent coché rembourse cette dépense ; décoché, il n'est plus relié
+      const avant = new Set(liensDe(o.id).map(x => x.id)), tous = ops.map(x => x.id === y.id ? y : x);
+      for (const i of new Set([...avant, ...K.ids])) if (avant.has(i) !== K.ids.has(i)) { const r = ops.find(x => x.id === i), l = K.ids.has(i) ? [...new Set([...(r.lies || []), y.id])] : r.lies.filter(x => x !== y.id); av.push(r); ap.push(K.ids.has(i) ? N.lier(r, tous.filter(x => l.includes(x.id)), t) : N.modifier(r, { lies: l }, t)); }
+    }
+    await ecrire(ap); annulation = { mod: av, sup: [], prevu: freq ? y.prevu : undefined }; rendre(true); revenir(); toast(freq ? 'Modifié et programmé' : ap.length > 1 || y.lies?.length ? 'Modifié et relié' : 'Modifié', [['annuler', 'Annuler', '']]);
   },
   ffreq: (f, d) => { E.s.freq = d.get('freq'); E.s.fin = E.s.freq ? d.get('finRep') : ''; feuille.close(); rendre(); },
   fprevu: async (f, d) => {
