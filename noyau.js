@@ -203,6 +203,15 @@ export function etatFamille(ops) {
   }
   return r;
 }
+/** Avancement en opérations. Les réponses du jour sont lues dans l'historique de chaque opération : un import n'y compte pas. */
+export function avancement(ops, jour) {
+  const r = { total: 0, type: 0, pour: 0, jour: 0 }, local = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  for (const o of ops) if (!o.supprime) {
+    if ((o.histo || []).some(h => ['cat', 'pour', 'note', 'nature', 'voyage'].includes(h.champ) && local(h.t) === jour)) r.jour++;
+    if (o.nature !== 'depense') continue; r.total++; if (!o.aVerifier) r.type++; if (o.pour.length) r.pour++;
+  }
+  return r;
+}
 export const sansPour = o => !o.supprime && o.nature === 'depense' && !o.pour.length;
 /** Argent liquide retiré et pas encore détaillé, pour un compte. */
 export const poche = (ops, compte) => ops.reduce((s, o) => s + (o.supprime || o.compte !== compte ? 0 : o.nature === 'retrait' ? -o.montant : o.moyen === 'especes' && o.nature === 'depense' ? o.montant : 0), 0);
@@ -820,3 +829,34 @@ export function appliquerAmazon(plan, lot, t) {
   });
 }
 export const annulerAmazon = (ops, lot, t) => ops.filter(o => o.amazon?.lot === lot).map(o => { const { amazon: a, ...y } = o; for (const c of CH_AMAZON) if (JSON.stringify(o[c]) === JSON.stringify(a.apres[c])) y[c] = a.avant[c]; return { ...y, maj: t }; });
+
+
+// ---------- Classer par liste : noms copiés, réponses collées ----------
+/** Commerçants sans type d'achat, du plus gros total au plus petit. Ni date ni montant dans le texte copié. */
+export function aClasser(ops) {
+  const g = new Map();
+  for (const o of ops) if (!o.supprime && o.aVerifier && o.nature === 'depense' && !['double', 'joint', 'credit', 'paypal'].includes(o.motif) && !estGenerique(o.marchand)) {
+    const nom = nomLisible(o.marchand), k = sansAccent(nom), x = g.get(k) || g.set(k, { k, nom, l: [], t: 0 }).get(k); x.l.push(o); x.t -= o.montant;
+  }
+  return [...g.values()].sort((a, b) => b.t - a.t);
+}
+/** Lit « Nom = Type d'achat », une ligne par commerçant. Un nom ou un type inconnu est ignoré et compté. */
+export function lireReponses(texte, liste, cats) {
+  const L = new Map(liste.map(x => [x.k, x])), K = new Map(cats.flatMap(c => [[sansAccent(c.id), c], [sansAccent(c.nom), c]])), vus = new Set(), oui = [], non = [];
+  for (const b of String(texte).split('\n')) {
+    const s = b.replace(/[*`]/g, '').replace(/^\s*[-•]\s+/, '').trim(), i = s.lastIndexOf('='); if (i < 1) continue;
+    const x = L.get(sansAccent(s.slice(0, i))), c = K.get(sansAccent(s.slice(i + 1))); if (!x || !c) { if (s.slice(i + 1).trim() !== '?') non.push(s); continue; } if (vus.has(x.k)) continue; vus.add(x.k); oui.push({ ...x, cat: c.id });
+  }
+  return { oui, non };
+}
+
+/** Dépenses sans destinataire dont l'historique montre qu'elles en avaient un : la réponse a été remplacée par du vide. */
+export function reponsesPerdues(ops) {
+  const R = [], eg = (a, b) => String(a ?? '') === String(b ?? '');
+  for (const o of ops) if (sansPour(o)) {
+    const e = [...(o.histo || [])].reverse().find(h => h.champ === 'pour'); if (!e || !Array.isArray(e.avant) || !e.avant.length || String(e.apres ?? '')) continue;
+    // Le même enregistrement a pu remplacer aussi le type d'achat et la note : ils reviennent ensemble, sauf s'ils ont changé depuis.
+    R.push({ op: o, champs: Object.fromEntries(o.histo.filter(h => h.t === e.t && ['cat', 'sous', 'pour', 'note'].includes(h.champ) && eg(o[h.champ], h.apres) && (h.champ === 'pour' || String(h.avant ?? ''))).map(h => [h.champ, Array.isArray(h.avant) ? [...h.avant] : h.avant])) });
+  }
+  return R;
+}

@@ -266,3 +266,12 @@ test('commandes Amazon', () => {
   a.equal(N.rapprocherAmazon(y, L).plan.length, 0); const z = N.annulerAmazon(y, 'lot', T).find(x => x.id === s.id); a.equal(z.note, o[0].note); a.equal(z.cat, ''); a.equal(z.amazon, undefined);
   a.equal(N.typeAmazon('Matematica demo. Per le Scuole superiori', 'Edizione tascabile').cat, 'Enfants / école'); a.equal(N.typeAmazon('Un gatto in giallo', 'Edizione tascabile').cat, 'Loisirs');
 });
+test('avancement et liste à classer', () => {
+  const o = [op({ marchand: '1bar Demo', aVerifier: true }), op({ marchand: 'Negozio = Due', aVerifier: true, montant: -5000 }), op({ marchand: 'Bar', cat: 'Loisirs', pour: ['moi'], histo: [{ t: '2026-03-10T12:00:00', champ: 'pour' }] }), op({ nature: 'revenu', montant: 100, aVerifier: true })];
+  a.deepEqual(N.avancement(o, '2026-03-10'), { total: 3, type: 1, pour: 1, jour: 1 }); const l = N.aClasser(o); a.deepEqual(l.map(x => x.nom), ['Negozio = Due', '1bar Demo']);
+  const r = N.lireReponses('Voici :\n- 1BAR demo = restaurants et cafes\nNegozio = Due = Loisirs\nInconnu = Loisirs\nBar = ?', l, N.CATEGORIES); a.deepEqual(r.oui.map(x => x.cat), ['Restaurants et cafés', 'Loisirs']); a.equal(r.non.length, 1);
+});
+test('réponses perdues', () => {
+  const x = op({ marchand: 'Studio Demo', cat: 'Santé' }), y = N.modifier(x, { pour: ['moi'], cat: 'Sport', note: 'n' }, 'T1'), z = N.modifier(y, { pour: [], cat: 'Santé', note: '' }, 'T2');
+  a.equal(N.reponsesPerdues([x, y]).length, 0); const r = N.reponsesPerdues([z]); a.deepEqual(r[0].champs, { pour: ['moi'], cat: 'Sport', note: 'n' }); a.equal(N.reponsesPerdues([N.modifier(z, r[0].champs, 'T3')]).length, 0);
+});
