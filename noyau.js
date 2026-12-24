@@ -106,7 +106,7 @@ export function cleMarchand(l) {
 let GROUPES = [], NOMS = new Map();
 const aMot = (k, mot) => ` ${k} `.includes(` ${mot} `);
 export const definirGroupes = g => { GROUPES = g || []; NOMS = new Map(); };
-export const groupeDe = k => GROUPES.find(g => g.cles.includes(k)) || GROUPES.find(g => g.mot && !g.sauf.includes(k) && aMot(k, g.mot));
+export const groupeDe = k => GROUPES.find(g => g.cles.includes(k)) || GROUPES.find(g => !g.sauf.includes(k) && ((g.mot && aMot(k, g.mot)) || (k && cleMarchand(g.nom) === k)));
 /** Nom sous lequel un commerçant est compté dans l'analyse. */
 /** « Amazon.it*AB12 » n'a plus de lettres une fois le code retiré : on garde au moins le nom. */
 export const cleNom = l => cleMarchand(l) || (/ama?zo?n|amzn/.test(sansAccent(l)) ? 'amazon' : '');

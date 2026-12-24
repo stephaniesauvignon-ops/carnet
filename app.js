@@ -65,7 +65,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '34, du 24 décembre 2026';
+const VERSION = '35, du 24 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -92,6 +92,15 @@ function rendre(garder) {
 const lireSaisie = () => E.s.m ? N.lireMontant(E.s.m.replace(/,$/, '')) : 0;
 /** Suggestions pendant la frappe. */
 let connus = [];
+/** Commerçants de la base, les noms rapprochés réunis. Amazon, écarté des règles, est ajouté ici. */
+function connusMaj() {
+  const g = new Map(), plus = m => { const nom = N.groupeDe(m.k)?.nom, c = nom || m.k, x = g.get(c); if (!x) g.set(c, { ...m, nom: nom || m.nom }); else { x.n += m.n; x.cats = [...new Set([...x.cats, ...m.cats])]; if (!x.pour.length) x.pour = m.pour; if (m.dernier > x.dernier) x.dernier = m.dernier; } };
+  N.marchands(actives()).sort((a, b) => b.n - a.n).forEach(plus);
+  const am = actives().filter(o => o.nature === 'depense' && nomVerif(o) === 'Amazon'); if (am.length && !g.has('Amazon')) plus({ k: 'amazon', nom: 'Amazon', n: am.length, dernier: am.reduce((d, o) => o.date > d ? o.date : d, ''), cats: [], pour: [] });
+  connus = [...g.values()];
+}
+/** Propositions sous un champ : elles n'apparaissent qu'à partir de la première lettre. */
+const proposer = (q, a) => { const l = q.trim() ? N.completerNom(connus, q).slice(0, 6) : []; return l.map(m => `<button type="button" class="march" data-a="${a}" data-id="${h(m.k)}"><b>${h(m.nom)}</b><small>${h([m.cats.slice(0, 2).map(nomCat).join(' ou '), nomsPour(m.pour), `${m.n} fois`].filter(Boolean).join(' · '))}</small></button>`).join('') || (q.trim() ? '<p class="doux">Nouveau commerçant : je le retiendrai.</p>' : ''); };
 const listeMarchands = q => { const l = N.completerNom(connus, q).slice(0, q.trim() ? 8 : 6); return l.length ? `<p class="doux">${q.trim() ? 'Touche le bon :' : 'Tes habitués :'}</p>${l.map(m => `<button type="button" class="march" data-a="marchand" data-id="${h(m.k)}"><b>${h(m.nom)}</b><small>${h([m.cats.slice(0, 2).map(nomCat).join(' ou '), nomsPour(m.pour), `${m.n} fois`].filter(Boolean).join(' · '))}</small></button>`).join('')}` : q.trim() ? '<p class="doux">Nouveau commerçant : je le retiendrai.</p>' : ''; };
 /** Choisit un commerçant : ses types d'achat et ses personnes habituels sont proposés. */
 function poser(nom, vu) {
@@ -121,13 +130,18 @@ function feuilleJour(j, per = E.per, y = 0) {
   <div class="gros">${eur(total)}</div>${jours.map(d => { const x = l.filter(o => o.date === d); return (per === 'jour' ? '' : `<h3 class="jour">${jourFr(d, { weekday: 'long', day: 'numeric', month: 'long' })} · ${eur(x.reduce((s, o) => s + N.effet(o, V), 0))}</h3>`) + x.map(ligneOp).join(''); }).join('') || '<p class="vide">Aucune dépense notée sur cette période.</p>'}`);
   feuille.scrollTop = y;
 }
-function vAjouter() {
+/** Ce qui dépend du commerçant : redessiné pendant la frappe sans fermer le clavier. */
+function suiteAjout() {
   const s = E.s, su = s.marchand && N.suggerer(s.marchand, C.regles), autre = s.nature !== 'depense' && s.nature !== 'remboursement';
+  return `${autre ? '' : `<p class="question">Pour qui ?</p>${choixPour('pour', s.pour.length ? s.pour : su?.pour || [])}${s.cats?.length ? `<p class="question">Comme d'habitude</p><div class="puces">${s.cats.map(c => `<button class="hab" data-a="ajout" data-cat="${h(c)}">${h(nomCat(c))}</button>`).join('')}</div>` : ''}<p class="question">${s.cats?.length ? 'Ou un autre type' : "Quel type d'achat ?"}</p>`}${autre ? `<div class="pile"><button class="plein" data-a="ajout" data-cat="">Enregistrer</button></div>` : tuiles('ajout', s.cats?.[0])}`;
+}
+function vAjouter() {
+  const s = E.s;
   return `<div class="tete"><div class="montant${s.m ? '' : ' nul'}" id="montant">${h(s.m || '0')} €</div><div class="puces">
-  <button data-a="champ" data-id="date">${s.date ? jourFr(s.date, { day: 'numeric', month: 'short' }) : "Aujourd'hui"}</button><button data-a="paiement">${h(nomC(s.compte))} · ${h(nomC(s.moyen))}</button><button data-a="champ" data-id="marchand">${h(s.marchand || 'Commerçant')}</button>${s.nature === 'depense' || s.nature === 'contribution' ? `<button data-a="champ" data-id="freq">${s.freq ? N.FREQUENCES[s.freq][0] : 'Se répète ?'}</button>` : ''}<button data-a="coller">Coller une notification</button>${s.nature !== 'depense' ? `<button data-a="champ" data-id="nature">${N.NATURES[s.nature]}</button>` : ''}</div></div>
+  <button data-a="champ" data-id="date">${s.date ? jourFr(s.date, { day: 'numeric', month: 'short' }) : "Aujourd'hui"}</button><button data-a="paiement">${h(nomC(s.compte))} · ${h(nomC(s.moyen))}</button>${s.nature === 'depense' || s.nature === 'contribution' ? `<button data-a="champ" data-id="freq">${s.freq ? N.FREQUENCES[s.freq][0] : 'Se répète ?'}</button>` : ''}<button data-a="coller">Coller une notification</button>${s.nature !== 'depense' ? `<button data-a="champ" data-id="nature">${N.NATURES[s.nature]}</button>` : ''}</div></div>
   ${ops.length ? `<div class="jourj">${Object.entries(PERIODES).map(([i, n]) => `<button data-a="jour" data-id="${aujourdhui()}" data-per="${i}"><small>${n}</small><b>${eur(duree(i, aujourdhui()).total, i === 'jour')}</b></button>`).join('')}</div>` : ''}
   <div class="clavier">${[...'123456789,0'].map(k => `<button data-a="touche" data-id="${k}">${k}</button>`).join('')}<button data-a="touche" data-id="x" aria-label="Effacer le dernier chiffre">⌫</button></div>
-  <div class="corps">${autre ? '' : `<p class="question">Pour qui ?</p>${choixPour('pour', s.pour.length ? s.pour : su?.pour || [])}${s.cats?.length ? `<p class="question">Comme d'habitude</p><div class="puces">${s.cats.map(c => `<button class="hab" data-a="ajout" data-cat="${h(c)}">${h(nomCat(c))}</button>`).join('')}</div>` : ''}<p class="question">${s.cats?.length ? 'Ou un autre type' : "Quel type d'achat ?"}</p>`}${autre ? `<div class="pile"><button class="plein" data-a="ajout" data-cat="">Enregistrer</button></div>` : tuiles('ajout', s.cats?.[0])}
+  <div class="corps"><label class="champ-mar">Commerçant<input id="qajout" type="text" autocomplete="off" enterkeyhint="done" placeholder="Tape les premières lettres" value="${h(s.marchand)}"></label><div id="lajout"></div><div id="suite">${suiteAjout()}</div>
   <button class="lien" data-a="ajout" data-cat="?">Classer plus tard</button> <button class="lien" data-a="champ" data-id="nature">Pas une dépense ?</button>
   ${!ops.length ? `<div class="carte"><h2>Bienvenue</h2><p>Tape un montant, choisis pour qui, touche un type d'achat : c'est enregistré.</p><div class="pile"><button class="bord" data-a="fichier">Importer mon historique</button><button class="bord" data-a="demo">Essayer avec des données fictives</button></div></div>` : ''}</div>`;
 }
@@ -186,11 +200,13 @@ const parNom = l => [...new Map([...l].reverse().map(o => [N.cleMarchand(o.march
 const majuscule = s => s.replace(/(^| )[a-z]/g, x => x.toUpperCase());
 const lesGroupes = () => E.file === 'pour' ? groupesPour() : groupes();
 const nomVerif = o => N.nomCommercant(o.marchand);
+/** 1 si un mot du nom commence par le texte tapé. */
+const debut = (nom, m) => m && (' ' + N.sansAccent(nom)).includes(' ' + m) ? 1 : 0;
 const aTraiter = o => o.aVerifier || N.sansPour(o);
-function listeChoix(q) {
-  const m = N.sansAccent(q), g = new Map(); for (const o of actives()) if (aTraiter(o)) { const k = nomVerif(o); (g.get(k) || g.set(k, []).get(k)).push(o); }
-  const l = [...g].filter(([k, x]) => !m || x.some(o => N.sansAccent(k + ' ' + o.marchand).includes(m))).map(([k, x]) => [k, x, x.reduce((s, o) => s + Math.abs(o.montant), 0)]).sort((a, b) => b[2] - a[2]);
-  return l.slice(0, 80).map(([k, x, t]) => `<button type="button" class="top" data-a="allermar" data-id="${h(k)}"><span>${h(majuscule(k))}</span><b>${eur(t)}</b><small>× ${x.length}</small></button>`).join('') + (l.length > 80 ? `<p class="doux">Et ${l.length - 80} autres : cherche par nom.</p>` : '') || '<p class="doux">Rien à traiter avec ce nom.</p>';
+function listeChoix(q, max = 80) {
+  const m = N.sansAccent(q), g = new Map(); for (const o of actives()) if (aTraiter(o) || (m && ['depense', 'remboursement'].includes(o.nature))) { const k = nomVerif(o); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  const l = [...g].filter(([k, x]) => !m || x.some(o => N.sansAccent(k + ' ' + o.marchand).includes(m))).map(([k, x]) => [k, x, x.reduce((s, o) => s + Math.abs(o.montant), 0)]).map(x => [...x, x[1].filter(aTraiter).length, debut(x[0], m)]).sort((a, b) => !!b[3] - !!a[3] || b[4] - a[4] || b[2] - a[2]);
+  return l.slice(0, max).map(([k, x, t, n]) => `<button type="button" class="top" data-a="allermar" data-id="${h(k)}"><span>${h(majuscule(k))}</span><b>${eur(t)}</b><small>${n ? '× ' + n : 'traité'}</small></button>`).join('') + (l.length > max ? `<p class="doux">Et ${l.length - max} autres : précise le nom.</p>` : '') || '<p class="doux">Aucun commerçant avec ce nom.</p>';
 }
 // ---------- Un commerçant, ligne par ligne. L'état est gardé : on peut passer dans une autre application et revenir. ----------
 const lignesMar = () => { const M = C.mar; return actives().filter(o => nomVerif(o) === M.nom && (M.tout || aTraiter(o) || M.faits.includes(o.id))).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1); };
@@ -232,7 +248,7 @@ const devant = r => { const i = r.findIndex(g => g.k === (E.serie || rang().en))
 function feuilleGroupe(g) { if (!g) return feuille.close(); const l = [...g.l].sort((a, b) => a.date < b.date ? 1 : -1); ouvrirFeuille(titre(E.file === 'pour' && E.par === 'cat' ? nomCat(l[0].cat) || 'À classer' : titreVerif(l[0])) + '<p class="doux">' + (g.l.length > 1 ? `Il reste ${g.l.length} lignes. Touche une ligne pour la classer seule.` : 'Il reste une ligne.') + '</p>' + l.slice(0, 200).map(o => `<div class="une"><h3 class="jour">${jourFr(o.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</h3>${causale([o])}${ligneOp(o)}</div>`).join('')); }
 /** Texte de la banque, seulement s'il dit plus que le nom affiché. */
 const causale = l => { const t = [...new Set(l.map(N.texteBanque))].filter(x => x && x.toLowerCase() !== N.nomLisible(l[0].marchand).toLowerCase()); return t.length ? `<div class="causale"><small><b>${t.length > 1 ? 'Textes' : 'Texte'} de la banque</b></small>${t.slice(0, 4).map(x => `<p><small>${h(x)}</small></p>`).join('')}${t.length > 4 ? `<p><small>et ${t.length - 4} autres : touche « Une par une »</small></p>` : ''}</div>` : ''; };
-const choisirMar = '<div class="pile" style="margin-bottom:10px"><button class="bord" data-a="choisirverif">Traiter un commerçant, ligne par ligne</button></div>';
+const choisirMar = '<label class="champ-mar">Traiter un commerçant, ligne par ligne<input id="qdir" type="search" autocomplete="off" placeholder="Tape les premières lettres, ex. Vin"></label><div id="ldir"></div><button class="lien" data-a="choisirverif">Voir toute la liste</button>';
 function vPour() {
   const G = groupesPour(), r = restantes(G), n = G.reduce((s, g) => s + g.l.length, 0);
   const lim = E.pourCat == null ? '' : `<p><b>Seulement ${h(nomCat(E.pourCat) || 'À classer')}.</b> <button class="lien" data-a="pourTout">Toutes les catégories</button>${E.fiche ? '<button class="lien" data-a="versFiche">Revenir à la fiche</button>' : ''}</p>`;
@@ -383,9 +399,9 @@ function classeMar() {
 }
 function pucesMar() {
   const l = classeMar(), v = l.slice(0, 7).map(x => x[0]); if (E.marA && !v.includes(E.marA)) v.unshift(E.marA);
-  return `<div class="puces" style="margin-top:8px">${v.map(k => `<button data-a="marA" data-id="${h(k)}" aria-pressed="${E.marA === k}">${h(majuscule(k))}</button>`).join('')}${l.length > 7 ? `<button data-a="autreMar">Autre… (${l.length})</button>` : ''}</div>`;
+  return `<label class="champ-mar">Commerçant<input id="qana" type="search" autocomplete="off" placeholder="Tape les premières lettres, ex. Vin"></label><div id="lana"></div><div class="puces" style="margin-top:8px">${v.map(k => `<button data-a="marA" data-id="${h(k)}" aria-pressed="${E.marA === k}">${h(majuscule(k))}</button>`).join('')}${l.length > 7 ? `<button data-a="autreMar">Toute la liste (${l.length})</button>` : ''}</div>`;
 }
-const listeMarA = q => { const m = N.sansAccent(q), l = classeMar().filter(x => !m || N.sansAccent(x[0]).includes(m)); return l.slice(0, 80).map(x => `<button type="button" class="march" data-a="marA" data-id="${h(x[0])}">${h(majuscule(x[0]))}<small>${eur(x[1])} en ${E.an}</small></button>`).join('') + (l.length > 80 ? `<p class="doux">Et ${l.length - 80} autres : cherche par nom.</p>` : '') || '<p class="doux">Aucun commerçant avec ce nom.</p>'; };
+const listeMarA = (q, max = 80) => { const m = N.sansAccent(q), l = classeMar().filter(x => !m || N.sansAccent(x[0]).includes(m)).sort((a, b) => debut(b[0], m) - debut(a[0], m)); return l.slice(0, max).map(x => `<button type="button" class="march" data-a="marA" data-id="${h(x[0])}">${h(majuscule(x[0]))}<small>${eur(x[1])} en ${E.an}</small></button>`).join('') + (l.length > max ? `<p class="doux">Et ${l.length - max} autres : précise le nom.</p>` : '') || '<p class="doux">Aucun commerçant avec ce nom.</p>'; };
 function vAnalyse() {
   if (E.fiche) return vFiche();
   const l = actives(), V = { vue: E.vue, pers: persA(), J: N.moisJoint(ops) }, vues = VUES();
@@ -488,7 +504,7 @@ function feuilleOp(id, nature) {
   const o = ops.find(x => x.id === id); if (!o) return; const nat = nature || o.nature; E.lien = null;
   const catP = E.detail && o.aVerifier && N.propositions(ops, C.regles).find(g => g.k === E.detail.k)?.cat || o.cat, c = cat(catP), voyages = [...new Set(ops.map(x => x.voyage).filter(Boolean))];
   ouvrirFeuille(`${titre('Modifier')}${causale([o])}${['depense', 'remboursement'].includes(o.nature) ? quiEst(o.marchand) : ''}<form id="fop" autocomplete="off" data-id="${h(id)}"><div class="duo"><label>Montant (€)<input name="montant" inputmode="decimal" required value="${(Math.abs(o.montant) / 100).toFixed(2).replace('.', ',')}"></label><label>Date<input name="date" type="date" required value="${o.date}"></label></div>
-  <label>Commerçant<input name="marchand" value="${h(o.marchand)}"></label><label>Type d'achat<select name="cat">${options(C.cats.map(x => [x.id, x.nom]), catP, 'À classer')}</select></label><label>Détail du type<input name="sous" list="dsous" value="${h(o.sous)}"></label><datalist id="dsous">${(c?.subs || []).map(s => `<option value="${h(s)}">`).join('')}</datalist>
+  <label>Commerçant<input name="marchand" autocomplete="off" value="${h(o.marchand)}"></label><div id="lop"></div><label>Type d'achat<select name="cat">${options(C.cats.map(x => [x.id, x.nom]), catP, 'À classer')}</select></label><label>Détail du type<input name="sous" list="dsous" value="${h(o.sous)}"></label><datalist id="dsous">${(c?.subs || []).map(s => `<option value="${h(s)}">`).join('')}</datalist>
   <fieldset><legend>Pour qui</legend>${C.membres.map(m => `<label><input type="checkbox" name="pour" value="${h(m)}"${o.pour.includes(m) ? ' checked' : ''}>${h(nomC(m))}</label>`).join('')}</fieldset>
   <div class="duo"><label>Contexte<select name="contexte">${options(C.contextes, o.contexte, 'Non précisé')}</select></label><label>Nature<select name="nature">${options(Object.entries(N.NATURES), nat)}</select></label><label>Qui paie<select name="compte">${options(comptes(), o.compte)}</select></label><label>Comment<select name="moyen">${options(moyens(), o.moyen)}</select></label></div>
   <div id="liens">${blocLien(o, nat)}</div>
@@ -599,14 +615,15 @@ let restauration, occupe = false;
 const A = {
   onglet: d => { $('#toast').className = ''; E.pq = []; E.pourCat = null; E.fiche = null; E.onglet = d.id; if (d.id === 'operations') { E.filtre = null; E.max = 100; } rendre(); },
   touche: d => { const s = E.s; if (d.id === 'x') s.m = s.m.slice(0, -1); else if (d.id === ',') { if (!s.m.includes(',')) s.m = (s.m || '0') + ','; } else if (!/,\d\d$/.test(s.m) && s.m.length < 9) s.m = s.m === '0' ? d.id : s.m + d.id; $('#montant').textContent = (s.m || '0') + ' €'; $('#montant').classList.toggle('nul', !s.m); },
-  champ: d => { const s = E.s, k = d.id; if (k === 'marchand') connus = N.marchands(actives());
+  champ: d => { const s = E.s, k = d.id; if (k === 'marchand') connusMaj();
     ouvrirFeuille(titre({ date: 'Date', marchand: 'Commerçant', nature: "Nature de l'opération", freq: 'Cette dépense se répète ?' }[k]) + (k === 'freq' ? `<form id="ffreq"><p class="doux">Elle sera enregistrée maintenant, et les suivantes apparaîtront dans « À venir ».</p>${champsFreq(s.freq, s.fin)}<div class="pile"><button class="plein">Valider</button></div></form>` : k === 'nature' ? `<div class="pile">${Object.entries(N.NATURES).map(([i, n]) => `<button class="${s[k] === i ? 'plein' : 'bord'}" data-a="choix" data-k="${k}" data-v="${i}">${n}</button>`).join('')}</div>`
       : `<form id="fchamp" data-k="${k}"><label>${k === 'date' ? 'Date de la dépense' : 'Nom'}<input name="v" type="${k === 'date' ? 'date' : 'text'}" autocomplete="off" value="${h(k === 'date' ? s.date || aujourdhui() : s.marchand)}" autofocus></label>${k === 'marchand' ? `<div id="lmarch">${listeMarchands(s.marchand)}</div>` : ''}<div class="pile"><button class="plein">Valider</button></div></form>`)); },
   paiement: () => { const s = E.s, p = (k, l) => `<div class="puces">${l.map(([i, n]) => `<button data-a="payer" data-k="${k}" data-v="${i}" aria-pressed="${s[k] === i}">${h(n)}</button>`).join('')}</div>`;
     ouvrirFeuille(`${titre('Paiement')}<h2>Qui paie, avec quel compte ?</h2>${p('compte', comptes())}<h2>Comment ?</h2>${p('moyen', moyens().filter(([i]) => s.compte === 'perso' || i !== 'prepayee'))}${s.moyen === 'especes' ? `<p class="doux">Choisis le compte d'où venait le liquide. Le retrait lui-même n'est pas compté, seul ton achat l'est.</p>` : ''}<div class="pile"><button class="plein" data-a="fermer">Terminé</button></div>`); },
   pour: d => { const s = E.s, su = s.marchand && N.suggerer(s.marchand, C.regles); s.pour = basculer(s.pour.length ? s.pour : su?.pour || [], d.v); rendre(true); },
   payer: d => { E.s[d.k] = d.v; if (d.k === 'compte' && d.v === 'joint' && !E.s.pour.length) E.s.pour = [...C.membres]; if (E.s.compte !== 'perso' && E.s.moyen === 'prepayee') E.s.moyen = 'cb'; A.paiement(); },
-  marchand: d => { const m = connus.find(m => m.k === d.id); if (m) poser(m.nom, m); feuille.close(); rendre(); },
+  marchand: d => { const m = connus.find(m => m.k === d.id); if (m) poser(m.nom, m); feuille.close(); rendre(true); },
+  nomop: d => { const m = connus.find(m => m.k === d.id), i = $('#fop [name=marchand]'); if (m && i) { i.value = m.nom; modifiee = true; } $('#lop').innerHTML = ''; },
   choix: d => { E.s[d.k] = d.v; feuille.close(); rendre(); },
   coller: async () => {
     let t = ''; try { t = await navigator.clipboard.readText(); } catch { /* refusé ou impossible : on colle à la main */ }
@@ -678,7 +695,7 @@ const A = {
   toutvoir: d => { E.yAna = vue.scrollTop; const ids = new Set(opsDe(d.id).map(o => o.id)); E.filtre = { garde: o => ids.has(o.id), vue: 'tout', ana: true, titre: `${d.id} · toutes les années` }; E.q = ''; E.max = 100; E.onglet = 'operations'; feuille.close(); rendre(); },
   versAna: () => { E.filtre = null; E.onglet = 'analyse'; rendre(); vue.scrollTop = E.yAna; },
   choisirverif: () => ouvrirFeuille(`${titre('Choisir un commerçant')}<input id="qverif" type="search" placeholder="Ex. Vinted" aria-label="Chercher un commerçant"><div id="lverif">${listeChoix('')}</div>`),
-  allermar: d => { C.mar = { nom: d.id, tout: false, faits: [], ouv: null, b: null }; E.onglet = 'verifier'; E.qmar = ''; E.maxMar = 100; E.serie = null; const o = lignesMar().find(simpleMar); if (o) ouvrirLigne(o.id); memoriser(); feuille.close(); rendre(); },
+  allermar: d => { C.mar = { nom: d.id, tout: false, faits: [], ouv: null, b: null }; E.onglet = 'verifier'; E.qmar = ''; E.maxMar = 100; E.serie = null; if (!lignesMar().length) C.mar.tout = true; const o = !C.mar.tout && lignesMar().find(simpleMar); if (o) ouvrirLigne(o.id); memoriser(); feuille.close(); rendre(); },
   marfin: () => { C.mar = null; memoriser(); rendre(); }, martout: d => { C.mar.tout = !!d.id; E.maxMar = 100; memoriser(); rendre(); }, marplus: () => { E.maxMar += 200; $('#lmar').innerHTML = listeMar(); },
   ligne: d => { ouvrirLigne(C.mar.ouv === d.id ? null : d.id); memoriser(); $('#lmar').innerHTML = listeMar(); document.getElementById('l-' + d.id)?.scrollIntoView({ block: 'nearest' }); },
   marpour: d => { C.mar.b.pour = basculer(C.mar.b.pour, d.v); memoriser(); const y = vue.scrollTop; $('#lmar').innerHTML = listeMar(); vue.scrollTop = y; },
@@ -723,6 +740,7 @@ const A = {
 };
 document.addEventListener('click', async e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled || occupe) return; occupe = b.dataset.a !== 'touche'; try { await A[b.dataset.a](b.dataset); } finally { occupe = false; } });
 document.addEventListener('keydown', e => { // clavier d'ordinateur sur l'écran Ajouter
+  if (e.target.id === 'qajout') { if (e.key === 'Enter') e.target.blur(); return; }
   if (E.onglet !== 'ajouter' || feuille.open || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key === '.' ? ',' : e.key === 'Backspace' ? 'x' : e.key; if (/^[\d,x]$/.test(k) && e.key !== 'x') { e.preventDefault(); A.touche({ id: k }); }
 });
@@ -738,7 +756,14 @@ feuille.addEventListener('keydown', e => {
 });
 feuille.addEventListener('cancel', e => { if (modifiee) e.preventDefault(); else if (E.detail || E.jour && $('#fop')) { e.preventDefault(); A.fermer(); } });
 feuille.addEventListener('close', () => { E.detail = E.jour = null; });
-document.addEventListener('input', e => { if (e.target.name === 'v' && e.target.form?.dataset.k === 'marchand') $('#lmarch').innerHTML = listeMarchands(e.target.value); if (e.target.form?.id === 'fprevu') $('#resume').textContent = resumePrevu(lirePrevu(new FormData(e.target.form))); if (e.target.id === 'qmar') { E.qmar = e.target.value; $('#lmar').innerHTML = listeMar(); } if (e.target.id === 'mnote') { C.mar.b.note = e.target.value; clearTimeout(E.tNote); E.tNote = setTimeout(memoriser, 400); } if (e.target.id === 'qmarA') $('#lmarA').innerHTML = listeMarA(e.target.value); if (e.target.id === 'qverif') $('#lverif').innerHTML = listeChoix(e.target.value); if (e.target.id === 'qrapp') { E.rapp.q = e.target.value; $('#lrapp').innerHTML = corpsRapp(); if (!E.rapp.nomMis) e.target.form.nom.value = majuscule(motRapp()); } if (e.target.name === 'nom' && e.target.form?.id === 'frapp') E.rapp.nomMis = true; if (e.target.id === 'qlien') { E.lien.q = e.target.value; const f = e.target.form, o = ops.find(x => x.id === E.lien.id); $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) }); } if (e.target.id === 'q') { E.q = e.target.value; E.max = 100; $('#liste').innerHTML = listeOps(); } });
+document.addEventListener('focusin', e => { if (e.target.id === 'qajout' || (e.target.name === 'marchand' && e.target.form?.id === 'fop')) connusMaj(); });
+/** Frappe dans le champ Commerçant d'« Ajouter » : un nom déjà connu apporte ses habitudes, sinon on repart à vide. */
+function taperMar(v) {
+  const s = E.s, k = N.cleMarchand(v), m = v.trim() && connus.find(x => x.k === k); if (m) poser(v.trim(), m);
+  else { if (s.auto && s.pour === s.auto) s.auto = s.pour = s.compte === 'joint' ? [...C.membres] : []; s.marchand = v.trim(); s.cats = []; }
+  $('#lajout').innerHTML = proposer(v, 'marchand'); $('#suite').innerHTML = suiteAjout();
+}
+document.addEventListener('input', e => { if (e.target.id === 'qajout') taperMar(e.target.value); if (e.target.id === 'qdir') $('#ldir').innerHTML = e.target.value.trim() ? listeChoix(e.target.value, 6) : ''; if (e.target.id === 'qana') $('#lana').innerHTML = e.target.value.trim() ? listeMarA(e.target.value, 6) : ''; if (e.target.name === 'marchand' && e.target.form?.id === 'fop') $('#lop').innerHTML = proposer(e.target.value, 'nomop').replace('Nouveau commerçant : je le retiendrai.', 'Aucun autre commerçant avec ce nom.'); if (e.target.name === 'v' && e.target.form?.dataset.k === 'marchand') $('#lmarch').innerHTML = listeMarchands(e.target.value); if (e.target.form?.id === 'fprevu') $('#resume').textContent = resumePrevu(lirePrevu(new FormData(e.target.form))); if (e.target.id === 'qmar') { E.qmar = e.target.value; $('#lmar').innerHTML = listeMar(); } if (e.target.id === 'mnote') { C.mar.b.note = e.target.value; clearTimeout(E.tNote); E.tNote = setTimeout(memoriser, 400); } if (e.target.id === 'qmarA') $('#lmarA').innerHTML = listeMarA(e.target.value); if (e.target.id === 'qverif') $('#lverif').innerHTML = listeChoix(e.target.value); if (e.target.id === 'qrapp') { E.rapp.q = e.target.value; $('#lrapp').innerHTML = corpsRapp(); if (!E.rapp.nomMis) e.target.form.nom.value = majuscule(motRapp()); } if (e.target.name === 'nom' && e.target.form?.id === 'frapp') E.rapp.nomMis = true; if (e.target.id === 'qlien') { E.lien.q = e.target.value; const f = e.target.form, o = ops.find(x => x.id === E.lien.id); $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) }); } if (e.target.id === 'q') { E.q = e.target.value; E.max = 100; $('#liste').innerHTML = listeOps(); } });
 document.addEventListener('change', e => {
   const c = e.target, vk = c.dataset.voy ?? c.dataset.voyn;
   if (c.name === 'k' && c.form?.id === 'fprop') return trier(c.value, { off: !c.checked });
