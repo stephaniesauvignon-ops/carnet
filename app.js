@@ -1,5 +1,5 @@
 import * as N from './noyau.js';
-import { lireXLSX } from './xlsx.js';
+import { lireXLSX, lireZip } from './xlsx.js';
 import { demo, demoPrevus } from './demo.js';
 
 // ---------- Outils ----------
@@ -65,7 +65,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '36, du 24 décembre 2026';
+const VERSION = '37, du 24 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -237,6 +237,7 @@ function vMar() {
   const M = C.mar, l = actives().filter(o => nomVerif(o) === M.nom), n = l.filter(o => aTraiter(o) && !faite(o)), lot = groupes().find(g => g.l.length > 1 && nomVerif(g.l[0]) === M.nom);
   return `<div class="corps"><div class="periode mar"><button data-a="marfin" aria-label="Revenir à toutes les questions">‹</button><b>${h(majuscule(M.nom))}</b></div><p class="doux" style="text-align:center">${n.length ? `${n.length} ligne${n.length > 1 ? 's' : ''} à traiter · ${eur(n.reduce((s, o) => s + Math.abs(o.montant), 0))}` : 'Tout est traité'}</p>
   <div class="puces"><button data-a="martout" data-id="" aria-pressed="${!M.tout}">À traiter</button><button data-a="martout" data-id="1" aria-pressed="${!!M.tout}">Toutes (${l.length})</button></div>
+  ${/amazon/i.test(M.nom) ? '<div class="pile"><button class="bord" data-a="fichier">Retrouver les articles avec ma liste Amazon</button></div>' : ''}
   <input id="qmar" type="search" placeholder="Chercher un montant, ex. 23,90" aria-label="Chercher un montant ou un article" value="${h(E.qmar || '')}" style="margin-top:10px"><div id="lmar">${listeMar()}</div>
   <p><button class="lien" data-a="rapp" data-id="${h(M.nom)}">Rapprocher d'autres noms</button>${lot ? ` <button class="lien" data-a="allerverif" data-id="${h(lot.k)}">Même réponse pour ${lot.l.length} lignes</button>` : ''}</p></div>`;
 }
@@ -485,8 +486,8 @@ function vReglages() {
   return `<div class="corps"><h1 style="padding:14px 0 0">Réglages</h1><p class="doux">Version ${VERSION}</p>
   <h2>Sauvegarde</h2><p${C.modifs && (j == null || j > 14) ? ' class="motif"' : ''}>${j == null ? "Aucune sauvegarde pour l'instant." : `Dernière sauvegarde : ${j ? `il y a ${j} jour${j > 1 ? 's' : ''}` : "aujourd'hui"}, ${C.modifs} modification${C.modifs > 1 ? 's' : ''} depuis.`} Tes données n'existent que sur cet appareil.</p>
   <div class="pile"><button class="plein" data-a="sauver">Sauvegarder (fichier chiffré)</button><button class="bord" data-a="restaurer">Restaurer une sauvegarde</button><button class="bord" data-a="csv">Exporter pour Excel (CSV, non chiffré)</button></div>
-  <h2>Import</h2><p class="doux">Classeur historique, relevés Excel (.xlsx) ou CSV. Le fichier est seulement lu, et tu vois le résultat avant de valider.</p><button class="bord" data-a="fichier">Importer un fichier</button><button class="bord" style="margin-top:10px" data-a="couverture">Voir les périodes chargées, et celles qui manquent</button><button class="bord" style="margin-top:10px" data-a="doublons">Contrôler les doublons</button>
-  ${C.lots.map(l => `<div class="op" style="grid-template-columns:minmax(0,1fr) auto"><span><strong>${h(l.nom)}</strong><small>${new Date(l.date).toLocaleDateString('fr-FR')} · ${l.releve === 'paypal' && !l.nouveaux ? `${l.rapproches} noms complétés` : `${l.nouveaux} ajoutées, ${l.rapproches} rapprochées`}</small></span><button class="lien" data-a="annulerlot" data-id="${h(l.id)}">Annuler</button></div>`).join('')}
+  <h2>Import</h2><p class="doux">Classeur historique, relevés Excel (.xlsx) ou CSV, export de commandes Amazon (.zip). Le fichier est seulement lu, et tu vois le résultat avant de valider.</p><button class="bord" data-a="fichier">Importer un fichier</button><button class="bord" style="margin-top:10px" data-a="couverture">Voir les périodes chargées, et celles qui manquent</button><button class="bord" style="margin-top:10px" data-a="doublons">Contrôler les doublons</button>
+  ${C.lots.map(l => `<div class="op" style="grid-template-columns:minmax(0,1fr) auto"><span><strong>${h(l.nom)}</strong><small>${new Date(l.date).toLocaleDateString('fr-FR')} · ${l.amazon ? `${l.rapproches} articles Amazon` : l.releve === 'paypal' && !l.nouveaux ? `${l.rapproches} noms complétés` : `${l.nouveaux} ajoutées, ${l.rapproches} rapprochées`}</small></span><button class="lien" data-a="annulerlot" data-id="${h(l.id)}">Annuler</button></div>`).join('')}
   <h2>Types d'achat</h2>${C.cats.map((c, i) => `<div class="ligne"><button data-a="editcat" data-id="${h(c.id)}">${h(c.nom)}${c.cachee ? ' <small>(masquée)</small>' : ''}</button><button data-a="bouger" data-id="${i}" data-n="-1" aria-label="Monter">↑</button><button data-a="bouger" data-id="${i}" data-n="1" aria-label="Descendre">↓</button><button data-a="editcat" data-id="${h(c.id)}" aria-label="Modifier">…</button></div>`).join('')}<button class="lien" data-a="editcat" data-id="">Ajouter un type d'achat</button>
   <h2>Autres listes</h2><div class="duo"><button class="bord" data-a="noms">Comptes et paiements</button><button class="bord" data-a="membres">Personnes</button><button class="bord" data-a="liste" data-id="contextes">Contextes</button></div>
   <h2>Effacement</h2>${ops.length ? '' : '<button class="bord" data-a="demo">Charger des données fictives</button>'}<div class="pile"><button class="bord danger" data-a="toutefface">Tout effacer sur cet appareil</button></div></div>`;
@@ -602,15 +603,34 @@ const choisir = (accept, f) => { const i = Object.assign(document.createElement(
 async function lireFichier(f) {
   try {
     const buf = await f.arrayBuffer(), u = new Uint8Array(buf, 0, Math.min(4, buf.byteLength)); let L;
-    if (u[0] === 0x50 && u[1] === 0x4b) { const F = await lireXLSX(buf); L = (F.find(s => N.estHistorique(s.lignes)) || F.map(s => [N.reperer(s.lignes).note, s]).sort((a, b) => b[0] - a[0])[0]?.[1])?.lignes; }
+    if (u[0] === 0x50 && u[1] === 0x4b) {
+      const c = await lireZip(buf, /(^|\/)Order History\.csv$/i);
+      if (c) { const d = await lireZip(buf, /(^|\/)Digital Content Orders\.csv$/i), art = [c, d].filter(Boolean).flatMap(x => { const T = N.lireCSV(N.decoder(x)); return N.estCommandes(T) ? N.lignesAmazon(T) : []; }); return importAmazon(f.name, art); }
+      if (/\.zip$/i.test(f.name)) throw Error("Je n'ai pas trouvé de liste de commandes Amazon dans cette archive.");
+ const F = await lireXLSX(buf); L = (F.find(s => N.estHistorique(s.lignes)) || F.map(s => [N.reperer(s.lignes).note, s]).sort((a, b) => b[0] - a[0])[0]?.[1])?.lignes; }
     else if (u[0] === 0xd0 || u[0] === 0x25) throw Error("Ce format n'est pas lu : enregistre le fichier en .xlsx ou en .csv.");
     else L = N.lireCSV(N.decoder(buf));
     if (!L?.length) throw Error('Ce fichier est vide.');
+    if (N.estCommandes(L)) return importAmazon(f.name, N.lignesAmazon(L));
     const n = N.sansAccent(f.name), hist = N.estHistorique(L), m = N.reperer(L);
     const v = hist || m.montant == null ? [] : L.slice(m.ligne + 1).map(r => N.lireMontant(r[m.montant])).filter(Boolean);
     E.imp = { nom: f.name, L, m, format: hist ? 'hist' : 'banque', compte: /prepag/.test(n) ? 'prepayee' : /paypal/.test(n) ? 'paypal' : /giunto/.test(n) ? 'joint' : ['perso', 'joint'].find(k => nomme(k, n)) || null, inverser: v.length > 0 && v.every(x => x > 0), sansMoins: v.length > 0 && v.every(x => x > 0), separer: new Set() };
     feuilleImport();
   } catch (e) { toast(e.message || 'Fichier illisible.'); }
+}
+/** Aperçu des articles Amazon retrouvés. Rien n'est écrit avant la validation. */
+function importAmazon(nom, art) {
+  if (!art.length) throw Error('Aucune commande lisible dans ce fichier.');
+  const r = N.rapprocherAmazon(ops.filter(o => ESSAI || !o.demo), art); E.amz = { nom, ...r, non: new Set(r.plan.filter(p => p.incertain).map(p => p.op.id)) }; feuilleAmazon();
+}
+function feuilleAmazon() {
+  const { plan, sans, dernier, non, nom } = E.amz, sur = plan.filter(p => !p.incertain), dou = plan.filter(p => p.incertain), n = plan.length - non.size, tard = sans.filter(o => o.date > dernier).length, reste = sans.length - tard, j = d => jourFr(d, { day: 'numeric', month: 'short', year: '2-digit' });
+  const li = p => `<label class="choix-l"><input type="checkbox" data-amz="${h(p.op.id)}"${non.has(p.op.id) ? '' : ' checked'}><span><b>${h(p.note)}</b><small>${j(p.op.date)} · ${h(nomCat(p.op.cat && p.op.cat !== 'Achats en ligne / Amazon' && p.op.motif !== 'suggestion' ? p.op.cat : p.cat) || 'type à choisir')}${p.mixte ? ' · plusieurs types' : ''}</small></span><b>${eur(p.op.montant)}</b></label>`;
+  ouvrirFeuille(`${titre('Articles Amazon retrouvés')}<p class="doux">${h(nom)}</p><p><b>${plan.length} paiement${plan.length > 1 ? 's' : ''} sur ${plan.length + sans.length}</b> correspondent à une commande, au centime près.</p><p class="doux">L'article sera écrit dans la note et un type d'achat proposé, à confirmer. Aucune dépense n'est ajoutée. Ce que tu as déjà classé ou noté ne change pas.</p>
+  <div class="pile"><button class="plein" id="amzok" data-a="amzok"${n ? '' : ' disabled'}>Ajouter ${n} article${n > 1 ? 's' : ''}</button></div>
+  ${dou.length ? `<h2>À contrôler (${dou.length})</h2><p class="doux">Plusieurs commandes possibles, ou dates éloignées. Coche celles qui sont justes.</p>${dou.map(li).join('')}` : ''}
+  ${sur.length ? `<h2>Trouvés (${sur.length})</h2>${sur.map(li).join('')}` : ''}
+  ${sans.length ? `<details class="pli"><summary>Non retrouvés (${sans.length})</summary><p class="doux">${tard ? `${tard} après le ${j(dernier)}, fin de ta liste. ` : ''}${reste ? `${reste} autre${reste > 1 ? 's' : ''} : bon cadeau, paiement partagé, autre compte Amazon ou service comme Prime.` : ''} Ils restent à classer à la main.</p>${sans.slice(0, 200).map(o => `<p><small>${j(o.date)} · <b>${eur(o.montant)}</b> · ${h(N.nomLisible(o.marchand))}</small></p>`).join('')}</details>` : ''}`);
 }
 async function livrer(nom, contenu, type) {
   if (ESSAI) throw toast("Les fichiers ne peuvent pas être créés dans la version d'essai.");
@@ -729,7 +749,7 @@ const A = {
   rappmot: d => { E.rapp.q = d.id; if (!E.rapp.nomMis) E.rapp.nom = majuscule(d.id); feuilleRapp(); },
   separernoms: async d => { annulation = { mod: [], sup: [], groupes: C.groupes, marA: E.marA }; if (E.marA === d.id) E.marA = null; C.groupes = C.groupes.filter(g => g.nom !== d.id); await ecrire(); feuille.close(); rendre(true); toast('Noms séparés', [['annuler', 'Annuler', '']]); },
   detail: d => { if (E.axe === 'marchand' && !d.an) return feuilleMarchand(d.id); if (E.axe === 'cat' && E.vue !== 'marchand' && d.id !== 'Versement au compte joint') { E.yAna = vue.scrollTop; E.fiche = { cat: d.id, compte: '', rep: E.vue === 'personne' && E.pers !== 'couple', qui: E.vue !== 'personne' ? '' : E.pers === 'couple' ? ['moi', 'conjoint'].sort().join('+') : E.pers }; return rendre(); } E.yAna = vue.scrollTop; const m = E.mois && String(E.mois).padStart(2, '0'), a = +d.an || E.an, l = actives(), Y = [...new Set(l.map(o => +o.date.slice(0, 4)))].sort().filter(y => !E.annees || E.annees.has(y)).slice(-4), jm = N.memesMois(m ? l.filter(o => o.date.slice(5, 7) === m) : l, Y, aujourdhui()), rest = E.memes && Object.keys(jm).length > 0; E.filtre = { jm: rest && Y.length > 1 ? jm : null, debut: `${a}-${m || '01'}-01`, fin: `${a}-${m || '12'}-31`, axe: E.axe, valeur: d.id, vue: E.vue, pers: persA(), ana: true, titre: `${E.vue === 'personne' ? nomC(E.pers) + ' : ' : E.vue === 'marchand' ? majuscule(E.marA) + ' : ' : ''}${libelleAxe(E.axe, d.id)}, ${m ? MOIS[E.mois - 1].toLowerCase() + ' ' : ''}${a}` }; E.q = ''; E.max = 100; E.onglet = 'operations'; rendre(); },
-  fichier: () => choisir('.xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', lireFichier),
+  fichier: () => choisir('.xlsx,.csv,.txt,.zip,application/zip,application/x-zip-compressed,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', lireFichier),
   impcompte: d => { E.imp.compte = d.id || null; E.imp.separer.clear(); feuilleImport(); }, separer: d => { const s = E.imp.separer, i = +d.id; s.has(i) ? s.delete(i) : s.add(i); const y = feuille.scrollTop, ouverts = [...feuille.querySelectorAll('details')].map(x => x.open); feuilleImport(); feuille.querySelectorAll('details').forEach((x, k) => { x.open = !!ouverts[k]; }); feuille.scrollTop = y; },
   valider: async () => {
     const I = E.imp, id = N.nouvelId(), y = N.appliquer(I.plan, id, I.fmt, maintenant()), nb = e => I.plan.filter(p => p.etat === e).length;
@@ -738,8 +758,12 @@ const A = {
     C.prevus = C.prevus.filter(p => !p.demo); C.lots.unshift({ id, nom: I.nom, date: maintenant(), nouveaux: nb('nouveau'), rapproches: nb('rapproche'), ...(I.fmt === 'hist' ? {} : { releve: I.compte, mois: [...new Set(I.plan.map(p => (p.l.compta || p.l.date).slice(0, 7)))] }) });
     await ecrire(y, ops.filter(o => o.demo).map(o => o.id)); E.imp = null; E.an = null; E.mois = null; E.onglet = y.some(o => o.aVerifier) ? 'verifier' : 'analyse'; feuille.close(); rendre(); toast('Import terminé. Il peut être annulé dans Réglages.'); navigator.storage?.persist?.();
   },
-  annulerlot: d => { const l = C.lots.find(x => x.id === d.id); confirmer('Annuler cet import ?', l.releve === 'paypal' && !l.nouveaux ? `Les ${l.rapproches} noms donnés par « ${h(l.nom)} » seront retirés. Tes dépenses restent.` : `Les ${l.nouveaux} opérations ajoutées par « ${h(l.nom)} » seront retirées, avec les corrections que tu y as faites. Tes saisies manuelles restent.`, 'annulerlot2', d.id, "Annuler l'import"); },
-  annulerlot2: async d => { const r = N.annulerLot(ops, d.id, maintenant()); C.lots = C.lots.filter(l => l.id !== d.id); await ecrire(r.modifier, r.supprimer); annulation = null; feuille.close(); rendre(); toast('Import annulé.'); },
+  amzok: async () => {
+    const A0 = E.amz, l = A0.plan.filter(p => !A0.non.has(p.op.id)); if (!l.length) return; const id = N.nouvelId(), y = N.appliquerAmazon(l, id, maintenant());
+    C.lots.unshift({ id, nom: A0.nom, date: maintenant(), nouveaux: 0, rapproches: y.length, amazon: true }); annulation = null; await ecrire(y); E.amz = null; feuille.close(); A.allermar({ id: nomVerif(y[0]) }); const p = lignesMar().find(o => o.amazon && simpleMar(o)); if (p) { ouvrirLigne(p.id); memoriser(); montrerSuivante(p); } toast(`${y.length} articles ajoutés. Tu peux annuler dans Réglages.`);
+  },
+  annulerlot: d => { const l = C.lots.find(x => x.id === d.id); confirmer('Annuler cet import ?', l.amazon ? `Les ${l.rapproches} articles Amazon ajoutés seront retirés, sauf les notes et types d'achat que tu as changés depuis. Tes dépenses restent.` : l.releve === 'paypal' && !l.nouveaux ? `Les ${l.rapproches} noms donnés par « ${h(l.nom)} » seront retirés. Tes dépenses restent.` : `Les ${l.nouveaux} opérations ajoutées par « ${h(l.nom)} » seront retirées, avec les corrections que tu y as faites. Tes saisies manuelles restent.`, 'annulerlot2', d.id, "Annuler l'import"); },
+  annulerlot2: async d => { const r = C.lots.find(l => l.id === d.id)?.amazon ? { modifier: N.annulerAmazon(ops, d.id, maintenant()), supprimer: [] } : N.annulerLot(ops, d.id, maintenant()); C.lots = C.lots.filter(l => l.id !== d.id); await ecrire(r.modifier, r.supprimer); annulation = null; feuille.close(); rendre(); toast('Import annulé.'); },
   sauver: () => feuilleMdp('fsauver', 'Sauvegarder', 'Choisis un mot de passe et note-le ailleurs : sans lui, la sauvegarde ne pourra pas être relue.', 'Créer la sauvegarde', '<label>Encore une fois<input name="mdp2" type="password" required autocomplete="off"></label>'),
   restaurer: () => choisir('.json,application/json', async f => { restauration = await f.text(); feuilleMdp('frest', 'Restaurer', 'Les opérations de la sauvegarde seront ajoutées à celles de cet appareil. Si une opération existe des deux côtés, la version la plus récente est gardée.', 'Restaurer'); }),
   csv: async () => { await livrer(`depenses-${aujourdhui()}.csv`, N.versCSV(ops.map(o => ({ ...o, cat: nomCat(o.cat) })), C.libelles), 'text/csv'); toast('Fichier CSV créé dans Téléchargements.'); },
@@ -789,6 +813,7 @@ document.addEventListener('change', e => {
     setTimeout(() => { vk.startsWith('v|') ? rendre(true) : feuillePropositions(feuille.scrollTop); document.querySelector('[data-voyn]')?.focus(); }); return;
   }
   const t = e.target;
+  if (t.dataset.amz) { const s = E.amz.non; t.checked ? s.delete(t.dataset.amz) : s.add(t.dataset.amz); const n = E.amz.plan.length - s.size, b = $('#amzok'); b.disabled = !n; b.textContent = `Ajouter ${n} article${n > 1 ? 's' : ''}`; return; }
   if (t.id === 'mcat') { C.mar.b.cat = t.value; return memoriser(); }
   if (t.dataset.rapp) { E.rapp.choix.set(t.dataset.rapp, t.checked); const y = feuille.scrollTop; $('#lrapp').innerHTML = corpsRapp(); feuille.scrollTop = y; return; }
   if (t.id === 'memes') { E.memes = t.checked; rendre(true); }

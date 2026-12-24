@@ -256,3 +256,13 @@ test('vue par commerçant', () => {
   const o = [op({ marchand: 'Amazon.it*AB12' }), op({ marchand: 'AMZN Mktp IT', montant: -500 }), op({ marchand: 'Amazon', montant: 300, nature: 'remboursement' }), op({ marchand: 'Bar' }), op({ marchand: 'Amazon', nature: 'contribution' })], v = { vue: 'marchand', pers: 'Amazon', J: new Map() };
   a.equal(N.bilan(o, v).net, 1200); a.equal(N.ventiler(o, 'marchand', V).get('Amazon'), 1200);
 });
+test('commandes Amazon', () => {
+  const H = 'ASIN,Department,Order Date,Order ID,Order Status,Product Name,Ship Date,Total Amount', c = (a, d, o, n, s, m) => `${a},${d},${s}T08:00:00Z,${o},Closed,"${n}",${s}T20:00:00Z,${m}`;
+  const L = N.lignesAmazon(N.lireCSV([H, c('A', 'Shoes', '1', 'Sandali demo, Donna', '2026-03-01', '29.90'), c('B', 'Kitchen', '2', 'Padella demo', '2026-03-05', '10'), c('C', 'Kitchen', '2', 'Tazza demo', '2026-03-05', '5.50'), c('D', 'Toy', '3', 'Gioco uno', '2026-04-01', '9.99'), c('E', 'Shoes', '4', 'Scarpa due', '2026-04-01', '9.99')].join('\n')));
+  const am = o => op({ marchand: 'Amazon.it*AB1', aVerifier: true, ...o }), o = [am({ date: '2026-03-02', montant: -2990 }), am({ date: '2026-03-06', montant: -1550, note: 'à moi', cat: 'Cadeaux', aVerifier: false }), am({ date: '2026-04-02', montant: -999 }), am({ date: '2026-12-01', montant: -2990 }), op({ marchand: 'Bar', date: '2026-03-02', montant: -2990 })];
+  const r = N.rapprocherAmazon(o, L); a.equal(r.plan.length, 3); a.equal(r.sans.length, 1); a.deepEqual(r.plan.map(p => p.incertain), [true, false, false]);
+  const y = N.appliquerAmazon(r.plan, 'lot', T), s = y.find(x => x.montant === -2990), k = y.find(x => x.montant === -1550);
+  a.equal(s.note, 'Sandali demo Donna'); a.equal(s.cat, 'Vêtements'); a.equal(s.aVerifier, true); a.equal(k.note, 'à moi'); a.equal(k.cat, 'Cadeaux'); a.equal(k.aVerifier, false);
+  a.equal(N.rapprocherAmazon(y, L).plan.length, 0); const z = N.annulerAmazon(y, 'lot', T).find(x => x.id === s.id); a.equal(z.note, o[0].note); a.equal(z.cat, ''); a.equal(z.amazon, undefined);
+  a.equal(N.typeAmazon('Matematica demo. Per le Scuole superiori', 'Edizione tascabile').cat, 'Enfants / école'); a.equal(N.typeAmazon('Un gatto in giallo', 'Edizione tascabile').cat, 'Loisirs');
+});

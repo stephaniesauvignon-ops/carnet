@@ -18,6 +18,7 @@ Ce dossier ne contient **aucune donnée personnelle**. Ne jamais y déposer de r
 - PayPal ne crée jamais de dépense : son relevé donne seulement le nom du commerçant au débit déjà présent sur le compte ou la carte (jusqu'à 10 jours après).
 - Un achat en espèces garde le compte d'où venait le liquide ; le retrait n'est pas une dépense.
 - Commerçants rapprochés : un groupe réunit plusieurs noms dans l'analyse et dans « À vérifier ». Une réponse y vaut pour tous les noms du groupe. L'import n'en dépend pas.
+- Commandes Amazon : l'export (.zip) complète la note et propose un type d'achat pour les débits déjà présents. Il ne crée jamais de dépense et ne remplace pas une réponse déjà donnée.
 - Une ligne importée est reconnue par son identifiant historique, ou par relevé + date + montant + libellé + rang dans la journée.
 - Une saisie manuelle est rapprochée d'un relevé si le montant est égal et l'écart de 5 jours au plus. Tout est montré avant validation.
 

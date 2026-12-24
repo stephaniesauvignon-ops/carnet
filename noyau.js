@@ -747,3 +747,76 @@ export async function dechiffrer(texte, mdp) {
   const d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: deb64(f.iv) }, await cle(mdp, deb64(f.sel), f.iterations), deb64(f.donnees));
   return JSON.parse(new TextDecoder().decode(d));
 }
+
+
+// ---------- Commandes Amazon : articles retrouvés à partir de l'export « I tuoi ordini » ----------
+export const estCommandes = L => { const H = (L?.[0] || []).map(x => String(x).trim()); return ['Order ID', 'Order Date', 'Product Name'].every(x => H.includes(x)) && (H.includes('Total Amount') || H.includes('Transaction Amount')); };
+const TYPES_AMAZON = [
+  [/\b(gatt[oi]|cani|cane|tiragraffi|lettiera|crocchette|chats?|chien)\b/, 'Animaux', ''],
+  [/scuole|per i licei|per il liceo|biennio|student'?s book|workbook|libro di testo|con espansione online/, 'Enfants / école', 'Livres / fournitures'],
+  [/prime membership|abonnement prime|abbonamento|prime video|audible/, 'Abonnements numériques', ''],
+  [/calz(e|ini|ino)\b|t-shirt|maglietta|pantaloncini|vestaglia|sciarpa|guanti moto|felpa|giacca/, 'Vêtements', 'Vêtements'],
+  [/farmac|cerott|termometr|vitamin|melatonin|integrator|misuratore|ortopedic\w* tutore|stampell/, 'Santé', 'Pharmacie'],
+  [/shampo|balsamo|unghie|crema |doccia|dermo-|smalto|ombretto|eyeshadow|mascara|maschera (piedi|viso|capelli)|capelli|detergente delicato|hair/, 'Beauté / soins', 'Produits'],
+  [/racchetta zanzare|lampada|lampadin|grucce|cucina|presine|spugne|carta igienica|caricabatterie|asciugatutto|sacchetti per aspirapolvere/, 'Maison / achats', '']];
+const RAYONS = [[/^(apparel|sports apparel|accessory)$/, 'Vêtements', 'Vêtements'], [/^shoes$/, 'Vêtements', 'Chaussures'], [/^health and beauty$/, 'Beauté / soins', 'Produits'], [/^grocery$/, 'Alimentation', ''],
+  [/tascabile|hardcover|paperback|broche|board book|pocket book|comic|library binding|flexibound|album/, 'Loisirs', 'Livres'], [/^(toy|video game)$/, 'Loisirs', 'Jeux'], [/^sports$/, 'Sport', 'Équipement'],
+  [/^(kitchen|home|housewares|lawn & patio|tools|electronics|personal computers|wireless|office product)/, 'Maison / achats', '']];
+/** Type d'achat probable d'un article : le titre d'abord, puis le rayon Amazon. Toujours à confirmer. */
+export function typeAmazon(titre, rayon = '') {
+  const t = sansAccent(titre), r = sansAccent(rayon), livre = /tascabile|hardcover|paperback|broche/.test(r);
+  if (r === 'numerique' && !TYPES_AMAZON[2][0].test(t)) return { cat: 'Loisirs', sous: '' };
+  const x = (r === 'shoes' ? [] : livre ? TYPES_AMAZON.slice(1, 2) : TYPES_AMAZON).find(([e]) => e.test(t)) || RAYONS.find(([e]) => e.test(r)); return x ? { cat: x[1], sous: x[2] } : { cat: '', sous: '' };
+}
+/** Titre court : la première partie, sans les listes de mots-clés du vendeur. */
+export function titreCourt(t) {
+  t = String(t || '').replace(/\s+/g, ' ').trim(); let c = t.split(/\s*[|\[(;)]|,\s|\s[-–:]\s|\.\s(?=[A-Z])/).reduce((s, x) => !s ? x : s.length < 18 ? s + ' ' + x : s, '').trim() || t;
+  return c.length > 60 ? c.slice(0, 60).replace(/\s+\S*$/, '') + '…' : c;
+}
+export function lignesAmazon(L) {
+  const H = L[0].map(x => String(x).trim()), k = n => H.indexOf(n), num = v => Math.round(parseFloat(String(v).replace(/['\s]/g, '')) * 100) || 0, dig = k('Total Amount') < 0, A = new Map(), out = [];
+  L.slice(1).forEach((r, i) => {
+    const g = n => String(r[k(n)] ?? '').trim(), date = g('Order Date').slice(0, 10), exp = /^\d{4}-/.test(g('Ship Date')) ? g('Ship Date') : ''; if (!lireDate(date) || !g('Product Name')) return;
+    if (dig) { const c = g('Order ID') + '|' + g('ASIN'), m = num(g('Transaction Amount')), x = A.get(c); if (x) { x.montant += m; return; } const y = { cle: c, cmd: g('Order ID'), date, exp: date, colis: g('Order ID'), montant: m, titre: g('Product Name'), rayon: 'numerique' }; A.set(c, y); return void out.push(y); }
+    if (g('Order Status') === 'Cancelled') return;
+    out.push({ cle: [g('Order ID'), g('ASIN'), exp, i].join('|'), cmd: g('Order ID'), date, exp: (exp || date).slice(0, 10), colis: g('Order ID') + '|' + exp.slice(0, 16), montant: num(g('Total Amount')), titre: g('Product Name'), rayon: g('Department') });
+  });
+  return out.filter(x => x.montant > 0);
+}
+export const estAmazon = o => /ama?zo?n|amzn|prime video|kindle|audible/i.test(o.marchand + ' ' + texteBanque(o));
+/** Associe chaque débit Amazon à un colis, une commande, un article ou une partie de commande, au centime près. Rien n'est ajouté ni écrit. */
+export function rapprocherAmazon(ops, articles) {
+  const cibles = ops.filter(o => !o.supprime && o.nature === 'depense' && !o.amazon && estAmazon(o)), pris = new Set(ops.flatMap(o => o.supprime ? [] : o.amazon?.cles || [])), libres = articles.filter(a => !pris.has(a.cle)), G = [], vus = new Set();
+  const par = f => { const m = new Map(); for (const a of libres) { const c = f(a); (m.get(c) || m.set(c, []).get(c)).push(a); } return [...m.values()]; };
+  const plus = (l, rang) => { const c = l.map(a => a.cle).sort().join('¦'); if (vus.has(c)) return; vus.add(c); const d = l.map(a => a.exp).sort(); G.push({ l, rang, m: l.reduce((s, a) => s + a.montant, 0), debut: l.map(a => a.date).sort()[0], exp: d[0], fin: d.at(-1) }); };
+  for (const l of par(a => a.colis)) plus(l, 0);
+  for (const l of par(a => a.cmd)) { plus(l, 1); for (const a of l) plus([a], 2); if (l.length > 2 && l.length <= 10) for (let b = 1; b < 1 << l.length; b++) plus(l.filter((_, i) => b >> i & 1), 3); }
+  const parM = new Map(); for (const g of G) (parM.get(g.m) || parM.set(g.m, []).get(g.m)).push(g);
+  const paires = [];
+  for (const o of cibles) for (let e = -2; e <= 2; e++) for (const g of parM.get(-o.montant + e) || []) {
+    if (e && g.l.length < 2) continue; // un écart d'arrondi n'existe que sur une somme
+    const j = (Date.parse(o.date) - Date.parse(g.exp)) / 864e5, avant = (Date.parse(o.date) - Date.parse(g.debut)) / 864e5, apres = (Date.parse(o.date) - Date.parse(g.fin)) / 864e5;
+    if (avant < -1 || apres > 12) continue; paires.push({ o, g, s: Math.min(Math.abs(j), Math.abs(apres)) + g.rang * 3 + Math.abs(e) * 4 });
+  }
+  paires.sort((a, b) => a.s - b.s || (a.o.date < b.o.date ? -1 : 1)); const faits = new Set(), art = new Set(), R = [];
+  for (const p of paires) {
+    if (faits.has(p.o.id) || p.g.l.some(a => art.has(a.cle))) continue; faits.add(p.o.id); p.g.l.forEach(a => art.add(a.cle));
+    const T = g => [...new Set(g.l.map(a => a.titre))].sort().join('¦'), incertain = p.s > 9 || paires.some(q => q !== p && q.o === p.o && q.s - p.s < 3 && T(q.g) !== T(p.g));
+    const l = [...p.g.l].sort((a, b) => b.montant - a.montant), noms = [...new Set(l.map(a => titreCourt(a.titre)))], parType = new Map();
+    for (const a of l) { const t = typeAmazon(a.titre, a.rayon), x = parType.get(t.cat) || parType.set(t.cat, { ...t, m: 0 }).get(t.cat); x.m += a.montant; }
+    const t = [...parType.values()].sort((a, b) => b.m - a.m)[0];
+    R.push({ op: p.o, cles: l.map(a => a.cle), titres: l.map(a => a.titre), note: noms.slice(0, 3).join(' + ') + (noms.length > 3 ? ` + ${noms.length - 3} autre${noms.length > 4 ? 's' : ''}` : ''), cat: t.cat, sous: t.sous, mixte: parType.size > 1, incertain });
+  }
+  return { plan: R.sort((a, b) => a.op.date < b.op.date ? 1 : -1), sans: cibles.filter(o => !faits.has(o.id)), dernier: articles.reduce((d, a) => a.exp > d ? a.exp : d, '') };
+}
+const CH_AMAZON = ['note', 'cat', 'sous', 'aVerifier', 'motif'];
+/** Écrit l'article dans la note et propose un type d'achat. Les réponses et les notes de l'utilisatrice sont gardées. */
+export function appliquerAmazon(plan, lot, t) {
+  return plan.map(({ op: o, note, cat, sous, cles }) => {
+    const h = c => (o.histo || []).some(x => x.champ === c), auto = (o.bruts || []).some(b => b.donnees?.['Note de classement'] != null && String(b.donnees['Note de classement']).trim() === (o.note || '').trim());
+    const libre = !h('cat') && (!o.cat || o.motif === 'suggestion' || o.cat === 'Achats en ligne / Amazon'), ch = {};
+    if (!o.note || (auto && !h('note'))) ch.note = note; if (libre && cat && !['double', 'joint', 'credit', 'paypal'].includes(o.motif)) Object.assign(ch, { cat, sous, aVerifier: true, motif: 'suggestion' });
+    const f = x => Object.fromEntries(CH_AMAZON.map(c => [c, x[c]])), y = { ...o, ...ch, maj: t }; y.amazon = { lot, cles, avant: f(o), apres: f(y) }; return y;
+  });
+}
+export const annulerAmazon = (ops, lot, t) => ops.filter(o => o.amazon?.lot === lot).map(o => { const { amazon: a, ...y } = o; for (const c of CH_AMAZON) if (JSON.stringify(o[c]) === JSON.stringify(a.apres[c])) y[c] = a.avant[c]; return { ...y, maj: t }; });

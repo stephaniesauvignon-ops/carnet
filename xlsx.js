@@ -1,5 +1,17 @@
 // Petit lecteur .xlsx en lecture seule, sans bibliothèque externe.
 async function gonfler(u) { return new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()); }
+/** Contenu d'un seul fichier d'une archive .zip, choisi par son nom ; null s'il n'y est pas. */
+export async function lireZip(buf, choix) {
+  const u = new Uint8Array(buf), v = new DataView(buf), T = new TextDecoder(); let e = u.length - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw Error('Cette archive .zip est illisible ou incomplète.');
+  let p = v.getUint32(e + 16, true);
+  for (let i = v.getUint16(e + 10, true); i--;) {
+    const n = v.getUint16(p + 28, true), nom = T.decode(u.subarray(p + 46, p + 46 + n)), m = v.getUint16(p + 10, true), t = v.getUint32(p + 20, true), o = v.getUint32(p + 42, true);
+    if (choix.test(nom)) { const d = o + 30 + v.getUint16(o + 26, true) + v.getUint16(o + 28, true), z = u.slice(d, d + t); return m ? await gonfler(z) : z; }
+    p += 46 + n + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return null;
+}
 export async function lireXLSX(buf) {
   const u = new Uint8Array(buf), v = new DataView(u.buffer, u.byteOffset, u.length), T = new TextDecoder(), F = new Map();
   let e = u.length - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
