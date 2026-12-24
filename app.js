@@ -65,7 +65,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '35, du 24 décembre 2026';
+const VERSION = '36, du 24 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -212,11 +212,22 @@ function listeChoix(q, max = 80) {
 const lignesMar = () => { const M = C.mar; return actives().filter(o => nomVerif(o) === M.nom && (M.tout || aTraiter(o) || M.faits.includes(o.id))).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1); };
 const faite = o => C.mar.faits.includes(o.id) && !o.aVerifier;
 const simpleMar = o => ['depense', 'remboursement'].includes(o.nature) && !['double', 'joint', 'credit', 'paypal'].includes(o.motif);
-function ouvrirLigne(id) { const o = ops.find(x => x.id === id); C.mar.ouv = o ? id : null; C.mar.b = o ? { cat: o.cat || '', pour: [...o.pour], note: o.note || '' } : null; }
+/** Marque la ligne comme faite et ouvre la suivante à traiter. À appeler avant l'enregistrement. */
+function suivanteMar(o) {
+  const M = C.mar, l = lignesMar(), i = l.findIndex(x => x.id === o.id); M.faits = [...new Set([...M.faits, o.id])];
+  const libre = x => x.id !== o.id && simpleMar(x) && aTraiter(x) && !M.faits.includes(x.id), s = l.slice(i + 1).find(libre) || l.find(libre); ouvrirLigne(s?.id); E.qmar = ''; return s;
+}
+function montrerSuivante(s) {
+  rendre(true); if (!s) return; if (!document.getElementById('l-' + s.id)) { E.maxMar = 1e4; $('#lmar').innerHTML = listeMar(); }
+  document.getElementById('l-' + s.id)?.scrollIntoView({ block: 'center' });
+}
+function ouvrirLigne(id) { const o = ops.find(x => x.id === id); C.mar.ouv = o ? id : null; C.mar.b = o ? { cat: o.cat || '', pour: [...o.pour], note: o.note || '', maj: o.maj } : null; }
 function listeMar() {
+  // Ligne modifiée ailleurs depuis (fiche complète) : les réponses commencées ne sont plus valables.
+  const lo = C.mar.ouv && ops.find(x => x.id === C.mar.ouv); if (lo ? lo.supprime || C.mar.b?.maj !== lo.maj : C.mar.ouv) { ouvrirLigne(lo && !lo.supprime ? lo.id : null); memoriser(); }
   const M = C.mar, tous = lignesMar(), ids = E.qmar?.trim() ? new Set(N.chercher(tous, E.qmar).map(o => o.id)) : null, l = ids ? tous.filter(o => ids.has(o.id)) : tous;
   return l.slice(0, E.maxMar || 100).map(o => {
-    const ouv = M.ouv === o.id && simpleMar(o), b = M.b, tb = N.texteBanque(o), infos = [nomCat(o.cat) || (o.nature === 'depense' ? 'À classer' : N.NATURES[o.nature]), nomsPour(o.pour) || (o.nature === 'depense' ? 'sans destinataire' : ''), o.note].filter(Boolean).join(' · ');
+    const ouv = M.ouv === o.id && simpleMar(o), b = M.b, tb = N.texteBanque(o), infos = [nomCat(o.cat) || (o.nature === 'depense' ? 'À classer' : N.NATURES[o.nature]), nomsPour(o.pour) || (o.nature === 'depense' ? 'sans destinataire' : ''), o.voyage && 'voyage : ' + o.voyage, o.note].filter(Boolean).join(' · ');
     return `<div class="lmar${ouv ? ' ouv' : ''}${faite(o) ? ' faite' : ''}" id="l-${h(o.id)}"><button data-a="${simpleMar(o) ? 'ligne' : 'op'}" data-id="${h(o.id)}"${simpleMar(o) ? ` aria-expanded="${ouv}"` : ''}><span><strong>${faite(o) ? '✓ ' : ''}${jourFr(o.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</strong><small>${h(infos)}</small></span><b>${o.montant > 0 ? '+' : ''}${eur(o.montant)}</b></button>${ouv ? `<div>${tb ? `<p><small>${h(tb)}</small></p>` : ''}${o.motif && N.MOTIFS[o.motif] ? `<p class="motif">${N.MOTIFS[o.motif]}</p>` : ''}
     <label>Type d'achat<select id="mcat">${options(C.cats.filter(c => !c.cachee || c.id === b.cat).map(c => [c.id, c.nom]), b.cat, 'À choisir')}</select></label><p class="question">Pour qui ?</p>${choixPour('marpour', b.pour)}<label>Article ou note (facultatif)<input id="mnote" autocomplete="off" value="${h(b.note)}"></label>
     <div class="pile"><button class="plein" data-a="marok">Enregistrer et passer à la suivante</button></div><button class="lien" data-a="op" data-id="${h(o.id)}">Tous les détails</button></div>` : ''}</div>`;
@@ -509,7 +520,7 @@ function feuilleOp(id, nature) {
   <div class="duo"><label>Contexte<select name="contexte">${options(C.contextes, o.contexte, 'Non précisé')}</select></label><label>Nature<select name="nature">${options(Object.entries(N.NATURES), nat)}</select></label><label>Qui paie<select name="compte">${options(comptes(), o.compte)}</select></label><label>Comment<select name="moyen">${options(moyens(), o.moyen)}</select></label></div>
   <div id="liens">${blocLien(o, nat)}</div>
   ${!['depense', 'contribution'].includes(o.nature) ? '' : planDe(o) ? `<p>Se répète : ${N.FREQUENCES[planDe(o).freq][0].toLowerCase()}. <button type="button" class="lien" data-a="prevu" data-id="${h(planDe(o).id)}">Voir la programmation</button></p>` : champsFreq('', '')}
-  <label>Voyage ou séjour<input name="voyage" list="dvoy" value="${h(o.voyage)}"></label><datalist id="dvoy">${voyages.map(v => `<option value="${h(v)}">`).join('')}</datalist><label>Type (abonnement mensuel, ponctuel…)<input name="type" value="${h(o.type)}"></label><label>Note<textarea name="note" rows="2">${h(o.note)}</textarea></label>
+  <label>Voyage ou séjour<input name="voyage" list="dvoy" placeholder="Ex. Été en Sicile" value="${h(o.voyage)}"></label><datalist id="dvoy">${voyages.map(v => `<option value="${h(v)}">`).join('')}</datalist><label>Type (abonnement mensuel, ponctuel…)<input name="type" value="${h(o.type)}"></label><label>Article ou note<textarea name="note" rows="2">${h(o.note)}</textarea></label>
   <div class="pile"><button class="plein">Enregistrer</button><button type="button" class="bord danger" data-a="supprimer" data-id="${h(id)}">Supprimer</button></div></form>
   ${o.histo?.length ? `<details><summary>Corrections (${o.histo.length})</summary>${o.histo.map(x => `<p><small>${new Date(x.t).toLocaleString('fr-FR')} · ${h(x.champ)} : ${h(lisible(x.champ, x.avant))} → ${h(lisible(x.champ, x.apres))}</small></p>`).join('')}</details>` : ''}
   ${o.bruts?.length ? `<details><summary>Ligne d'origine du relevé</summary>${o.bruts.map(b => `<pre>${h(Object.entries(b.donnees).map(([k, v]) => `${k} : ${/^dat/i.test(k) && typeof v === 'number' ? N.lireDate(v) || v : v}`).join('\n'))}</pre>`).join('')}</details>` : ''}`);
@@ -644,7 +655,11 @@ const A = {
   precision: d => { $('#toast').className = ''; feuillePrecision(d.id); },
   preciserPour: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { pour: basculer(o.pour, d.v) }, maintenant()); apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
   preciser: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { [d.k]: o[d.k] === d.v ? '' : d.v }, maintenant()); if (d.k === 'sous') apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
-  op: d => { if (E.jour) E.yJour = feuille.scrollTop; feuilleOp(d.id); }, rembourse: d => { const g = groupes().find(x => x.k === d.id); if (!g) return; if (g.l.length > 1) { E.serie = g.k; feuilleGroupe(g); toast('Choisis le virement, puis mets « Remboursement » dans Nature.'); } else feuilleOp(g.l[0].id, 'remboursement'); }, jour: d => feuilleJour(d.id, d.per), fermer: () => { if (E.jour && $('#fop')) return feuilleJour(E.jour, E.per, E.yJour); if (E.detail) return $('#fop') && E.detail.plusieurs ? feuilleDetail() : feuillePropositions(E.detail.y); const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
+  op: d => {
+    if (E.jour) E.yJour = feuille.scrollTop; feuilleOp(d.id); const b = E.onglet === 'verifier' && C.mar?.ouv === d.id && C.mar.b, f = b && $('#fop'); if (!f) return;
+    // Les réponses déjà données dans la ligne suivent dans la fiche complète.
+    if (b.cat !== f.cat.value) { f.cat.value = b.cat; f.cat.dispatchEvent(new Event('change', { bubbles: true })); } f.note.value = b.note; f.querySelectorAll('[name=pour]').forEach(c => { c.checked = b.pour.includes(c.value); });
+  }, rembourse: d => { const g = groupes().find(x => x.k === d.id); if (!g) return; if (g.l.length > 1) { E.serie = g.k; feuilleGroupe(g); toast('Choisis le virement, puis mets « Remboursement » dans Nature.'); } else feuilleOp(g.l[0].id, 'remboursement'); }, jour: d => feuilleJour(d.id, d.per), fermer: () => { if (E.jour && $('#fop')) return feuilleJour(E.jour, E.per, E.yJour); if (E.detail) return $('#fop') && E.detail.plusieurs ? feuilleDetail() : feuillePropositions(E.detail.y); const g = $('#fop') && serie(); if (g) return feuilleGroupe(g); feuille.close(); rendre(true); }, plus: () => { E.max += 200; $('#liste').innerHTML = listeOps(); }, sansfiltre: () => { E.filtre = null; rendre(); },
   supprimer: async d => { const o = ops.find(x => x.id === d.id); annulation = { mod: [o], sup: [] }; await ecrire([{ ...o, supprime: true, maj: maintenant() }]); rendre(true); revenir(); toast('Opération supprimée', [['annuler', 'Annuler', '']]); },
   propositions: () => { E.tri = {}; feuillePropositions(); },
   propdet: d => { const g = N.propositions(ops, C.regles).find(g => g.k === d.id); if (!g) return; E.detail = { k: g.k, plusieurs: g.l.length > 1, y: feuille.scrollTop }; g.l.length > 1 ? feuilleDetail() : feuilleOp(g.l[0].id); },
@@ -702,9 +717,8 @@ const A = {
   marok: async () => {
     const M = C.mar, o = ops.find(x => x.id === M.ouv), b = M.b; if (!b.cat) return toast("Choisis d'abord un type d'achat.");
     // Chaque ligne a sa propre réponse : rien n'est appris pour ce commerçant.
-    const y = N.modifier(o, { cat: b.cat, sous: b.cat === o.cat ? o.sous : '', pour: [...b.pour], note: b.note.trim(), aVerifier: false, motif: '', ...(o.motif === 'carburant' ? { type: '' } : {}) }, maintenant()), l = lignesMar(), i = l.findIndex(x => x.id === o.id);
-    M.faits = [...M.faits, o.id]; const libre = x => x.id !== o.id && simpleMar(x) && aTraiter(x) && !M.faits.includes(x.id), s = l.slice(i + 1).find(libre) || l.find(libre);
-    ouvrirLigne(s?.id); E.qmar = ''; await ecrire([y]); annulation = { mod: [o], sup: [], mar: o.id }; rendre(true); if (s) { if (!document.getElementById('l-' + s.id)) { E.maxMar = 1e4; $('#lmar').innerHTML = listeMar(); } document.getElementById('l-' + s.id)?.scrollIntoView({ block: 'center' }); }
+    const y = N.modifier(o, { cat: b.cat, sous: b.cat === o.cat ? o.sous : '', pour: [...b.pour], note: b.note.trim(), aVerifier: false, motif: '', ...(o.motif === 'carburant' ? { type: '' } : {}) }, maintenant()), s = suivanteMar(o);
+    await ecrire([y]); annulation = { mod: [o], sup: [], mar: o.id }; montrerSuivante(s);
     toast(s ? 'Enregistré' : 'Enregistré. Tout est traité ici.', [['annuler', 'Annuler', '']]);
   },
   allerverif: d => { C.mar = null; E.file = 'classer'; const R = rang(); R.passes = R.passes.filter(k => k !== d.id); if (R.br?.k !== d.id) R.br = null; R.en = d.id; E.serie = null; E.pq = []; memoriser(); feuille.close(); rendre(); },
@@ -756,7 +770,7 @@ feuille.addEventListener('keydown', e => {
 });
 feuille.addEventListener('cancel', e => { if (modifiee) e.preventDefault(); else if (E.detail || E.jour && $('#fop')) { e.preventDefault(); A.fermer(); } });
 feuille.addEventListener('close', () => { E.detail = E.jour = null; });
-document.addEventListener('focusin', e => { if (e.target.id === 'qajout' || (e.target.name === 'marchand' && e.target.form?.id === 'fop')) connusMaj(); });
+document.addEventListener('focusin', e => { if (e.target.id === 'mnote') e.target.select(); if (e.target.id === 'qajout' || (e.target.name === 'marchand' && e.target.form?.id === 'fop')) connusMaj(); });
 /** Frappe dans le champ Commerçant d'« Ajouter » : un nom déjà connu apporte ses habitudes, sinon on repart à vide. */
 function taperMar(v) {
   const s = E.s, k = N.cleMarchand(v), m = v.trim() && connus.find(x => x.k === k); if (m) poser(v.trim(), m);
@@ -829,7 +843,8 @@ const S = {
       const avant = new Set(liensDe(o.id).map(x => x.id)), tous = ops.map(x => x.id === y.id ? y : x);
       for (const i of new Set([...avant, ...K.ids])) if (avant.has(i) !== K.ids.has(i)) { const r = ops.find(x => x.id === i), l = K.ids.has(i) ? [...new Set([...(r.lies || []), y.id])] : r.lies.filter(x => x !== y.id); av.push(r); ap.push(K.ids.has(i) ? N.lier(r, tous.filter(x => l.includes(x.id)), t) : N.modifier(r, { lies: l }, t)); }
     }
-    await ecrire(ap); annulation = { mod: av, sup: [], prevu: freq ? y.prevu : undefined }; rendre(true); revenir(); toast(freq ? 'Modifié et programmé' : ap.length > 1 || y.lies?.length ? 'Modifié et relié' : 'Modifié', [['annuler', 'Annuler', '']]);
+    const mar = E.onglet === 'verifier' && C.mar && !E.jour && !y.aVerifier, suite = mar && suivanteMar(o);
+    await ecrire(ap); annulation = { mod: av, sup: [], prevu: freq ? y.prevu : undefined, ...(mar ? { mar: o.id } : {}) }; if (mar) { feuille.close(); montrerSuivante(suite); } else rendre(true); revenir(); toast(freq ? 'Modifié et programmé' : ap.length > 1 || y.lies?.length ? 'Modifié et relié' : 'Modifié', [['annuler', 'Annuler', '']]);
   },
   ffreq: (f, d) => { E.s.freq = d.get('freq'); E.s.fin = E.s.freq ? d.get('finRep') : ''; feuille.close(); rendre(); },
   fprevu: async (f, d) => {
