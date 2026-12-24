@@ -242,3 +242,17 @@ test('compléter un commerçant : début de mot, plus fréquents, types précéd
 test('nom à chercher sur internet : sans code ni numéro', () => {
   a.deepEqual(['SumUp *Bar Prova Milano ITA', 'CRF EXP MIL5048', 'PROVA MILANO MILANO IT 0012345'].map(N.aChercher), ['Bar Prova Milano', 'Carrefour Express', 'PROVA MILANO']);
 });
+test('commerçants rapprochés', () => {
+  const o = [op({ marchand: 'Vinted' }), op({ marchand: 'PayPal *Vinted', montant: -500 }), op({ marchand: 'Vinted UAB Vilnius', montant: 200, nature: 'remboursement' }), op({ marchand: 'Farmacia Sole' }), op({ marchand: 'Farmacia Luna' })], v = N.clesVues(o);
+  N.definirGroupes([]); a.deepEqual(N.rapprochementsPossibles(v).map(x => [x.mot, x.noms]), [['vinted', 3]]);
+  const avant = N.ventiler(o, 'marchand', V), tot = m => [...m.values()].reduce((s, x) => s + x, 0);
+  let g = N.rapprocherNoms([], { nom: 'Vinted', cles: ['vinted', 'paypal vinted'], mot: 'vinted', sauf: ['vinted uab vilnius'] }); N.definirGroupes(g);
+  let m = N.ventiler(o, 'marchand', V); a.equal(m.get('Vinted'), 1500); a.equal(m.get('vinted uab vilnius'), -200); a.equal(tot(m), tot(avant));
+  a.equal(N.nomCommercant('Vinted Go'), 'Vinted'); a.equal(N.nomCommercant('Farmacia Sole'), 'farmacia sole');
+  g = N.rapprocherNoms(g, { nom: 'vinted', cles: ['vinted uab vilnius'] }); a.equal(g.length, 1); a.equal(g[0].cles.length, 3); a.deepEqual(g[0].sauf, []);
+  g = N.rapprocherNoms(g, { nom: 'Autre', cles: ['vinted'] }); a.equal(g.filter(x => x.cles.includes('vinted')).length, 1); N.definirGroupes([]);
+});
+test('vue par commerçant', () => {
+  const o = [op({ marchand: 'Amazon.it*AB12' }), op({ marchand: 'AMZN Mktp IT', montant: -500 }), op({ marchand: 'Amazon', montant: 300, nature: 'remboursement' }), op({ marchand: 'Bar' }), op({ marchand: 'Amazon', nature: 'contribution' })], v = { vue: 'marchand', pers: 'Amazon', J: new Map() };
+  a.equal(N.bilan(o, v).net, 1200); a.equal(N.ventiler(o, 'marchand', V).get('Amazon'), 1200);
+});

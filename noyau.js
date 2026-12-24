@@ -101,6 +101,39 @@ export function cleMarchand(l) {
   // Adresse après le nom (« Salone Prova Via Roma ») et mention PayPal finale : même commerçant.
   return c.replace(/^(\S{5,}|\S+ \S.*?) (via|corso|viale|piazza|piazz|largo)( .*)?$/, '$1').replace(/^(.{4,}) paypal$/, '$1');
 }
+// ---------- Commerçants rapprochés par l'utilisatrice ----------
+/** Un groupe : { nom, cles, mot, sauf }. Sert à l'analyse et à « À vérifier » ; les noms des opérations ne changent pas. */
+let GROUPES = [], NOMS = new Map();
+const aMot = (k, mot) => ` ${k} `.includes(` ${mot} `);
+export const definirGroupes = g => { GROUPES = g || []; NOMS = new Map(); };
+export const groupeDe = k => GROUPES.find(g => g.cles.includes(k)) || GROUPES.find(g => g.mot && !g.sauf.includes(k) && aMot(k, g.mot));
+/** Nom sous lequel un commerçant est compté dans l'analyse. */
+/** « Amazon.it*AB12 » n'a plus de lettres une fois le code retiré : on garde au moins le nom. */
+export const cleNom = l => cleMarchand(l) || (/ama?zo?n|amzn/.test(sansAccent(l)) ? 'amazon' : '');
+export const nomDeCle = k => groupeDe(k)?.nom || (/ama?zo?n|amzn/.test(k) ? 'Amazon' : k || 'Sans nom'); // Amazon écrit son nom de plusieurs façons
+export const nomCommercant = l => { let n = NOMS.get(l); if (!n) NOMS.set(l, n = nomDeCle(cleNom(l))); return n; };
+const COURANTS = new Set('paypal bonifico pagamento addebito carta conto favore ristorante trattoria osteria pizzeria caffe gelateria panificio pasticceria forno supermercato supermercati market farmacia parafarmacia libreria cartoleria cinema teatro hotel albergo boutique negozio store shop metro treno stazione centro casa italia italy europe roma torino napoli palermo firenze genova bologna venezia paris france london piazza corso viale largo stipendio versement condominio societa ltd limited gmbh sarl'.split(' '));
+/** Premier mot qui distingue vraiment ce commerçant (« paypal vinted » donne « vinted »). */
+export const motCle = k => k.split(' ').find(m => m.length >= 4 && !COURANTS.has(m)) || '';
+/** Tous les noms vus dans les dépenses et remboursements : nombre et total net. */
+export function clesVues(ops) {
+  const r = new Map();
+  for (const o of ops) if (!o.supprime && (o.nature === 'depense' || o.nature === 'remboursement')) { const k = cleNom(o.marchand); if (!k) continue; const x = r.get(k) || r.set(k, { k, n: 0, t: 0 }).get(k); x.n++; x.t -= o.montant; }
+  return [...r.values()].sort((a, b) => b.t - a.t);
+}
+/** Mots partagés par plusieurs noms pas encore rapprochés. */
+export function rapprochementsPossibles(vues) {
+  const g = new Map();
+  for (const x of vues) if (!groupeDe(x.k)) for (const m of new Set(x.k.split(' '))) if (m.length >= 5 && !COURANTS.has(m)) (g.get(m) || g.set(m, []).get(m)).push(x);
+  const dejas = new Set();
+  return [...g].filter(([, l]) => l.length > 1).map(([mot, l]) => ({ mot, noms: l.length, t: l.reduce((s, x) => s + x.t, 0), sig: l.map(x => x.k).join('|') })).sort((a, b) => b.t - a.t).filter(x => !dejas.has(x.sig) && dejas.add(x.sig));
+}
+/** Ajoute ou remplace un groupe. Un nom n'appartient qu'à un seul groupe. */
+export function rapprocherNoms(groupes, { ancien, nom, cles, mot = '', sauf = [] }) {
+  const meme = g => sansAccent(g.nom) === sansAccent(nom), autre = groupes.find(g => g.nom !== ancien && meme(g)), K = [...new Set([...(autre?.cles || []), ...cles])];
+  return [...groupes.filter(g => g.nom !== ancien && g !== autre).map(g => ({ ...g, cles: g.cles.filter(k => !K.includes(k)) })).filter(g => g.cles.length),
+    { nom, cles: K, mot: mot || autre?.mot || '', sauf: [...new Set([...(autre?.sauf || []), ...sauf])].filter(k => !K.includes(k)) }];
+}
 /** Règles apprises avec une ancienne écriture des noms : on garde la plus récente pour chaque commerçant. */
 export const reglesAJour = regles => { const r = {}; for (const [k, v] of Object.entries(regles || {})) { const n = cleMarchand(k); if (n) r[n] = v; } return r; };
 const GENERIQUE = /amazon|amzn|^paypal|^altro$|^bonifico$|^pagamento$|^$/;
@@ -147,15 +180,16 @@ const seul = (o, p) => o.pour.length === 1 && o.pour[0] === p;
 export const enCouple = pour => pour.length === 2 && pour.includes('moi') && pour.includes('conjoint');
 /** Dépense familiale : argent commun, ou achat qui ne concerne pas seulement celui qui paie. */
 export const familiale = o => o.compte === 'joint' || (o.compte === 'partenaire' ? !seul(o, 'conjoint') : o.pour.some(p => p !== 'moi'));
-/** Effet d'une opération sur les dépenses nettes. v = { vue, pers, J } ; vues : tout, moi, famille, nous, personne. */
+/** Effet d'une opération sur les dépenses nettes. v = { vue, pers, J } ; vues : tout, moi, famille, nous, personne, marchand (pers = nom du commerçant). */
 export function effet(o, v) {
   if (o.supprime) return 0;
-  if (o.nature === 'contribution') return v.vue === 'famille' ? (o.compte === 'perso' ? -o.montant : 0) : v.vue === 'moi' || v.vue === 'personne' ? 0 : Math.round(-o.montant * (v.J.get(o.date.slice(0, 7)) ?? 1));
+  if (o.nature === 'contribution') return v.vue === 'famille' ? (o.compte === 'perso' ? -o.montant : 0) : v.vue === 'moi' || v.vue === 'personne' || v.vue === 'marchand' ? 0 : Math.round(-o.montant * (v.J.get(o.date.slice(0, 7)) ?? 1));
   if (o.nature !== 'depense' && o.nature !== 'remboursement') return 0;
   const e = -o.montant;
   if (v.vue === 'moi') return o.compte === 'perso' && seul(o, 'moi') ? e : 0;
   if (v.vue === 'famille') return o.compte === 'perso' && familiale(o) ? e : 0;
   if (v.vue === 'nous') return familiale(o) ? e : 0;
+  if (v.vue === 'marchand') return nomCommercant(o.marchand) === v.pers ? e : 0;
   if (v.vue === 'personne') return v.pers === 'couple' ? (enCouple(o.pour) ? e : 0) : part(e, o.pour, v.pers);
   return e;
 }
@@ -192,7 +226,7 @@ export function ventiler(ops, axe, v) {
     const e = effet(o, v); if (!e) continue;
     if (o.nature === 'contribution' && axe !== 'compte' && axe !== 'moyen') { plus('Versement au compte joint', e); continue; }
     if (axe === 'pour' && v.vue !== 'personne') { if (o.pour.length) for (const p of o.pour) { const x = part(e, o.pour, p); if (x) plus(p, x); } else plus('Non précisé', e); continue; }
-    plus(axe === 'marchand' ? cleMarchand(o.marchand) || 'Sans nom' : axe === 'pour' || axe === 'ensemble' ? [...o.pour].sort().join('+') || 'Non précisé'
+    plus(axe === 'marchand' ? nomCommercant(o.marchand) : axe === 'pour' || axe === 'ensemble' ? [...o.pour].sort().join('+') || 'Non précisé'
       : o[axe] || (axe === 'cat' ? (o.nature === 'remboursement' ? 'Remboursements non affectés' : 'À classer') : axe === 'voyage' ? 'Hors voyage' : 'Non précisé'), e);
   }
   return t;

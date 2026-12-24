@@ -27,7 +27,7 @@ let base;
 const ouvrir = () => new Promise((ok, non) => { const r = indexedDB.open('mes-depenses', 1); r.onupgradeneeded = () => { r.result.createObjectStore('ops', { keyPath: 'id' }); r.result.createObjectStore('divers'); }; r.onsuccess = () => ok(r.result); r.onerror = () => non(r.error); });
 const tx = (mode, f) => ESSAI ? Promise.resolve() : new Promise((ok, non) => { const t = base.transaction(['ops', 'divers'], mode), r = f(t.objectStore('ops'), t.objectStore('divers')); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => non(t.error); });
 let ops = [], C = {};
-const CONF = () => ({ cats: structuredClone(N.CATEGORIES), v: 5, membres: N.MEMBRES.map(m => m.id), contextes: [...N.CONTEXTES], regles: {}, lots: [], prevus: [], ecartes: [], dernier: { compte: 'perso', moyen: 'cb' }, libelles: { ...Object.fromEntries([...N.COMPTES, ...N.MOYENS, ...N.MEMBRES].map(c => [c.id, c.nom])), ...JSON.parse(document.documentElement.dataset.noms || '{}') }, sauvegarde: null, modifs: 0 });
+const CONF = () => ({ cats: structuredClone(N.CATEGORIES), v: 5, membres: N.MEMBRES.map(m => m.id), contextes: [...N.CONTEXTES], regles: {}, lots: [], prevus: [], ecartes: [], groupes: [], dernier: { compte: 'perso', moyen: 'cb' }, libelles: { ...Object.fromEntries([...N.COMPTES, ...N.MOYENS, ...N.MEMBRES].map(c => [c.id, c.nom])), ...JSON.parse(document.documentElement.dataset.noms || '{}') }, sauvegarde: null, modifs: 0 });
 /** Écrit d'abord sur le disque, puis en mémoire : l'écran ne montre jamais ce qui n'est pas enregistré. */
 /** Un remboursement relié garde le type d'achat, les personnes et le voyage de sa dépense, même modifiée plus tard. */
 function suivent(mod) {
@@ -65,7 +65,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '33, du 23 décembre 2026';
+const VERSION = '34, du 24 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 function toast(t, boutons = []) { clearTimeout(minuterie); $('#toast').innerHTML = `<span>${h(t)}</span><span>${boutons.map(([a, l, id]) => `<button data-a="${a}" data-id="${h(id)}">${l}</button>`).join('')}</span>`; $('#toast').className = 'on'; minuterie = setTimeout(() => $('#toast').className = '', boutons.length ? 9000 : 4500); }
@@ -82,6 +82,7 @@ const ligneOp = o => `<button class="op${['depense', 'remboursement'].includes(o
 // ---------- Écrans ----------
 const nbVerif = () => groupes().length;
 function rendre(garder) {
+  N.definirGroupes(C.groupes);
   const y = garder ? vue.scrollTop : 0;
   $('#nav').innerHTML = [['ajouter', 'plus', 'Ajouter'], ['operations', 'liste', 'Opérations'], ['verifier', 'coche', 'À vérifier'], ['avenir', 'agenda', 'À venir'], ['analyse', 'graphe', 'Analyse'], ['reglages', 'roue', '']]
     .map(([i, c, l]) => { const n = i === 'verifier' ? nbVerif() : i === 'avenir' && signaux(); return `<button data-a="onglet" data-id="${i}"${E.onglet === i ? ' aria-current="page"' : ''}${l ? '' : ' class="roue" aria-label="Réglages"'}>${ico(c)}${l}${n ? `<b>${n > 99 ? '99+' : n}</b>` : ''}</button>`; }).join('');
@@ -136,7 +137,7 @@ function filtrees() {
   const M = new Map(l.map(o => [o.id, o])), r = E.q.trim() ? N.chercher(l.map(o => ({ ...o, nomCat: nomCat(o.cat), nomsPour: nomsPour(o.pour) })), E.q).map(o => M.get(o.id)) : l;
   return r.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.maj < b.maj ? 1 : -1);
 }
-const resume = l => { const v = { vue: E.filtre?.vue || 'tout', pers: E.filtre?.pers, J: N.moisJoint(ops) }; return `${l.length} opération${l.length > 1 ? 's' : ''} · ${eur(l.reduce((s, o) => s + N.effet(o, v), 0))} ${E.filtre?.vue === 'personne' ? E.filtre.pers === 'couple' ? 'en couple' : `pour ${nomC(E.filtre.pers)}, à parts égales` : 'de dépenses nettes'}`; };
+const resume = l => { const v = { vue: E.filtre?.vue || 'tout', pers: E.filtre?.pers, J: N.moisJoint(ops) }; return `${l.length} opération${l.length > 1 ? 's' : ''} · ${eur(l.reduce((s, o) => s + N.effet(o, v), 0))} ${E.filtre?.vue === 'marchand' ? `chez ${majuscule(E.filtre.pers)}` : E.filtre?.vue === 'personne' ? E.filtre.pers === 'couple' ? 'en couple' : `pour ${nomC(E.filtre.pers)}, à parts égales` : 'de dépenses nettes'}`; };
 function listeOps() {
   const l = filtrees(); let j = '', t = `<p class="doux">${resume(l)}</p>`;
   for (const o of l.slice(0, E.max)) { if (o.date !== j) t += `<h3 class="jour">${jourFr(j = o.date)}</h3>`; t += ligneOp(o); }
@@ -147,7 +148,7 @@ function vOperations() {
   return `<div class="corps"><h1 style="padding:14px 0">Opérations</h1><input id="q" type="search" placeholder="Commerçant, catégorie, montant…" aria-label="Rechercher" value="${h(E.q)}">
   <div class="duo dates"><label>Du<input id="fdebut" type="date" value="${f?.debut || ''}"></label><label>Au<input id="ffin" type="date" value="${f?.fin || ''}"></label></div>
   <div class="duo" style="margin-top:8px"><select id="fcompte" aria-label="Compte">${options(comptes(), f?.compte, 'Tous les comptes')}</select><select id="fmoyen" aria-label="Moyen de paiement">${options(moyens(), f?.moyen, 'Tous les moyens')}</select><select id="fnature" aria-label="Nature">${options(Object.entries(N.NATURES), f?.nature, 'Toutes les natures')}</select></div>
-  ${f?.titre ? `<p>${h(f.titre)} <button class="lien" data-a="sansfiltre">Tout afficher</button>${f.retour ? ` <button class="lien" data-a="versFiche">Revenir à ${h(nomFiche(f.retour))}</button>` : ''}</p>` : ''}<div id="liste">${listeOps()}</div></div>`;
+  ${f?.titre ? `<p>${h(f.titre)} <button class="lien" data-a="sansfiltre">Tout afficher</button>${f.retour ? ` <button class="lien" data-a="versFiche">Revenir à ${h(nomFiche(f.retour))}</button>` : f.ana ? ' <button class="lien" data-a="versAna">Revenir à l\'analyse</button>' : ''}</p>` : ''}<div id="liste">${listeOps()}</div></div>`;
 }
 /** Où en est le tri de chaque file : questions passées, question à l'écran et réponse commencée. Gardé sur le téléphone, même application fermée. */
 const rang = () => (C.rang ??= {})[E.file] ??= { passes: [], en: null, br: null };
@@ -169,21 +170,58 @@ function quiEst(l) {
 /** Détails appliqués à toutes les opérations d'une question. */
 function feuilleLot(g) {
   const b = brouillon(g.k), c = cat(b.cat), o = g.l[0];
-  ouvrirFeuille(`${titre('Ajouter des détails')}<p class="doux">Pour les ${g.l.length} opérations de ${h(N.nomLisible(o.marchand) || 'ce groupe')}. Un champ laissé vide ne change rien.</p><form id="flot" autocomplete="off" data-id="${h(g.k)}"><label>Type d'achat<select name="cat">${options(C.cats.map(x => [x.id, x.nom]), b.cat || propose(o) || '', 'À choisir')}</select></label><label>Détail du type<input name="sous" list="dsous"></label><datalist id="dsous">${(c?.subs || []).map(s => `<option value="${h(s)}">`).join('')}</datalist>
+  ouvrirFeuille(`${titre('Ajouter des détails')}<p class="doux">Pour les ${g.l.length} opérations de ${h(titreVerif(o))}. Un champ laissé vide ne change rien.</p><form id="flot" autocomplete="off" data-id="${h(g.k)}"><label>Type d'achat<select name="cat">${options(C.cats.map(x => [x.id, x.nom]), b.cat || propose(o) || '', 'À choisir')}</select></label><label>Détail du type<input name="sous" list="dsous"></label><datalist id="dsous">${(c?.subs || []).map(s => `<option value="${h(s)}">`).join('')}</datalist>
   <fieldset><legend>Pour qui</legend>${C.membres.map(m => `<label><input type="checkbox" name="pour" value="${h(m)}"${(b.pour || o.pour).includes(m) ? ' checked' : ''}>${h(nomC(m))}</label>`).join('')}</fieldset>
   <label>Contexte<select name="contexte">${options(C.contextes, '', 'Non précisé')}</select></label><label>Voyage ou séjour<input name="voyage" list="dvoy" value="${h(b.voy || '')}"></label><datalist id="dvoy">${voyages().map(v => `<option value="${h(v)}">`).join('')}</datalist><label>Type (abonnement mensuel, ponctuel…)<input name="type"></label><label>Note<textarea name="note" rows="2"></textarea></label>
   <div class="pile"><button class="plein">Valider les ${g.l.length}</button><button type="button" class="bord" data-a="voirgrp" data-id="${h(g.k)}">Plutôt une par une</button></div></form>`);
 }
 const propose = o => o.motif === 'double' ? '' : !o.cat || o.motif ? N.suggerer(o.marchand, C.regles)?.cat : o.cat;
+/** Clé et titre d'une question : les noms rapprochés n'en font qu'une. */
+const cleVerif = o => { const k = N.cleNom(o.marchand), g = N.groupeDe(k); return g ? 'g:' + g.nom : N.estGenerique(o.marchand) ? '' : k; };
+const titreVerif = o => N.groupeDe(N.cleNom(o.marchand))?.nom || N.nomLisible(o.marchand) || 'Sans nom';
+const nomsReunis = l => { const n = [...new Set(l.map(o => N.nomLisible(o.marchand)))]; return n.length > 1 && N.groupeDe(N.cleNom(l[0].marchand)) ? `<p><small>Noms rapprochés : ${h(n.slice(0, 5).join(', '))}${n.length > 5 ? ` et ${n.length - 5} autres` : ''}</small></p>` : ''; };
+const boutonRapp = o => ['depense', 'remboursement'].includes(o.nature) && (!N.estGenerique(o.marchand) || N.motCle(N.cleMarchand(o.marchand))) ? `<button class="lien" data-a="rapp" data-id="${h(N.nomCommercant(o.marchand))}" data-op="${h(o.id)}">Rapprocher d'autres noms</button> <button class="lien" data-a="allermar" data-id="${h(nomVerif(o))}">Ligne par ligne</button>` : '';
+/** Une seule opération par nom, pour que chaque nom rapproché apprenne la réponse. */
+const parNom = l => [...new Map([...l].reverse().map(o => [N.cleMarchand(o.marchand), o])).values()];
+const majuscule = s => s.replace(/(^| )[a-z]/g, x => x.toUpperCase());
+const lesGroupes = () => E.file === 'pour' ? groupesPour() : groupes();
+const nomVerif = o => N.nomCommercant(o.marchand);
+const aTraiter = o => o.aVerifier || N.sansPour(o);
+function listeChoix(q) {
+  const m = N.sansAccent(q), g = new Map(); for (const o of actives()) if (aTraiter(o)) { const k = nomVerif(o); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  const l = [...g].filter(([k, x]) => !m || x.some(o => N.sansAccent(k + ' ' + o.marchand).includes(m))).map(([k, x]) => [k, x, x.reduce((s, o) => s + Math.abs(o.montant), 0)]).sort((a, b) => b[2] - a[2]);
+  return l.slice(0, 80).map(([k, x, t]) => `<button type="button" class="top" data-a="allermar" data-id="${h(k)}"><span>${h(majuscule(k))}</span><b>${eur(t)}</b><small>× ${x.length}</small></button>`).join('') + (l.length > 80 ? `<p class="doux">Et ${l.length - 80} autres : cherche par nom.</p>` : '') || '<p class="doux">Rien à traiter avec ce nom.</p>';
+}
+// ---------- Un commerçant, ligne par ligne. L'état est gardé : on peut passer dans une autre application et revenir. ----------
+const lignesMar = () => { const M = C.mar; return actives().filter(o => nomVerif(o) === M.nom && (M.tout || aTraiter(o) || M.faits.includes(o.id))).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1); };
+const faite = o => C.mar.faits.includes(o.id) && !o.aVerifier;
+const simpleMar = o => ['depense', 'remboursement'].includes(o.nature) && !['double', 'joint', 'credit', 'paypal'].includes(o.motif);
+function ouvrirLigne(id) { const o = ops.find(x => x.id === id); C.mar.ouv = o ? id : null; C.mar.b = o ? { cat: o.cat || '', pour: [...o.pour], note: o.note || '' } : null; }
+function listeMar() {
+  const M = C.mar, tous = lignesMar(), ids = E.qmar?.trim() ? new Set(N.chercher(tous, E.qmar).map(o => o.id)) : null, l = ids ? tous.filter(o => ids.has(o.id)) : tous;
+  return l.slice(0, E.maxMar || 100).map(o => {
+    const ouv = M.ouv === o.id && simpleMar(o), b = M.b, tb = N.texteBanque(o), infos = [nomCat(o.cat) || (o.nature === 'depense' ? 'À classer' : N.NATURES[o.nature]), nomsPour(o.pour) || (o.nature === 'depense' ? 'sans destinataire' : ''), o.note].filter(Boolean).join(' · ');
+    return `<div class="lmar${ouv ? ' ouv' : ''}${faite(o) ? ' faite' : ''}" id="l-${h(o.id)}"><button data-a="${simpleMar(o) ? 'ligne' : 'op'}" data-id="${h(o.id)}"${simpleMar(o) ? ` aria-expanded="${ouv}"` : ''}><span><strong>${faite(o) ? '✓ ' : ''}${jourFr(o.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</strong><small>${h(infos)}</small></span><b>${o.montant > 0 ? '+' : ''}${eur(o.montant)}</b></button>${ouv ? `<div>${tb ? `<p><small>${h(tb)}</small></p>` : ''}${o.motif && N.MOTIFS[o.motif] ? `<p class="motif">${N.MOTIFS[o.motif]}</p>` : ''}
+    <label>Type d'achat<select id="mcat">${options(C.cats.filter(c => !c.cachee || c.id === b.cat).map(c => [c.id, c.nom]), b.cat, 'À choisir')}</select></label><p class="question">Pour qui ?</p>${choixPour('marpour', b.pour)}<label>Article ou note (facultatif)<input id="mnote" autocomplete="off" value="${h(b.note)}"></label>
+    <div class="pile"><button class="plein" data-a="marok">Enregistrer et passer à la suivante</button></div><button class="lien" data-a="op" data-id="${h(o.id)}">Tous les détails</button></div>` : ''}</div>`;
+  }).join('') + (l.length > (E.maxMar || 100) ? '<div class="pile"><button class="bord" data-a="marplus">Afficher la suite</button></div>' : '') || `<p class="vide">${ids ? 'Aucune ligne trouvée.' : 'Tout est traité pour ce commerçant.'}</p>`;
+}
+function vMar() {
+  const M = C.mar, l = actives().filter(o => nomVerif(o) === M.nom), n = l.filter(o => aTraiter(o) && !faite(o)), lot = groupes().find(g => g.l.length > 1 && nomVerif(g.l[0]) === M.nom);
+  return `<div class="corps"><div class="periode mar"><button data-a="marfin" aria-label="Revenir à toutes les questions">‹</button><b>${h(majuscule(M.nom))}</b></div><p class="doux" style="text-align:center">${n.length ? `${n.length} ligne${n.length > 1 ? 's' : ''} à traiter · ${eur(n.reduce((s, o) => s + Math.abs(o.montant), 0))}` : 'Tout est traité'}</p>
+  <div class="puces"><button data-a="martout" data-id="" aria-pressed="${!M.tout}">À traiter</button><button data-a="martout" data-id="1" aria-pressed="${!!M.tout}">Toutes (${l.length})</button></div>
+  <input id="qmar" type="search" placeholder="Chercher un montant, ex. 23,90" aria-label="Chercher un montant ou un article" value="${h(E.qmar || '')}" style="margin-top:10px"><div id="lmar">${listeMar()}</div>
+  <p><button class="lien" data-a="rapp" data-id="${h(M.nom)}">Rapprocher d'autres noms</button>${lot ? ` <button class="lien" data-a="allerverif" data-id="${h(lot.k)}">Même réponse pour ${lot.l.length} lignes</button>` : ''}</p></div>`;
+}
 function groupes() {
   const g = new Map();
-  for (const o of ops) if (!o.supprime && o.aVerifier) { const k = N.estGenerique(o.marchand) || o.motif === 'double' || o.motif === 'joint' ? o.id : [N.cleMarchand(o.marchand), o.nature, o.motif].join('|'); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  for (const o of ops) if (!o.supprime && o.aVerifier) { const c = cleVerif(o), k = !c || o.motif === 'double' || o.motif === 'joint' ? o.id : [c, o.nature, o.motif].join('|'); (g.get(k) || g.set(k, []).get(k)).push(o); }
   const tot = l => l.reduce((s, o) => s + Math.abs(o.montant), 0);
   return [...g].map(([k, l]) => ({ k, l, t: tot(l) })).sort((a, b) => b.t - a.t);
 }
 function groupesPour() {
   const g = new Map();
-  for (const o of ops) if (N.sansPour(o) && (E.pourCat == null || o.cat === E.pourCat)) { const k = E.par === 'cat' ? 'c|' + o.cat : N.estGenerique(o.marchand) ? o.id : 'm|' + N.cleMarchand(o.marchand); (g.get(k) || g.set(k, []).get(k)).push(o); }
+  for (const o of ops) if (N.sansPour(o) && (E.pourCat == null || o.cat === E.pourCat)) { const k = E.par === 'cat' ? 'c|' + o.cat : cleVerif(o) ? 'm|' + cleVerif(o) : o.id; (g.get(k) || g.set(k, []).get(k)).push(o); }
   return [...g].map(([k, l]) => ({ k, l, t: l.reduce((s, o) => s - o.montant, 0) })).sort((a, b) => b.t - a.t);
 }
 const periodeGroupe = l => { const d = l.map(x => x.date).sort(), f = x => jourFr(x, { day: 'numeric', month: 'short', year: 'numeric' }); return l.length > 1 ? `${l.length} opérations, du ${f(d[0])} au ${f(d.at(-1))}` : jourFr(d[0]); };
@@ -191,20 +229,22 @@ const enteteVerif = () => `<h1 style="padding:14px 0 10px">À vérifier</h1><div
 /** Groupe en cours de tri « Une par une » : il reste affiché jusqu'à la dernière ligne. */
 const serie = () => E.onglet === 'verifier' && E.serie ? (E.file === 'pour' ? groupesPour() : groupes()).find(x => x.k === E.serie) : null;
 const devant = r => { const i = r.findIndex(g => g.k === (E.serie || rang().en)); return i > 0 ? [r[i], ...r.slice(0, i), ...r.slice(i + 1)] : r; };
-function feuilleGroupe(g) { if (!g) return feuille.close(); const l = [...g.l].sort((a, b) => a.date < b.date ? 1 : -1); ouvrirFeuille(titre(E.file === 'pour' && E.par === 'cat' ? nomCat(l[0].cat) || 'À classer' : N.nomLisible(l[0].marchand) || 'Sans nom') + '<p class="doux">' + (g.l.length > 1 ? `Il reste ${g.l.length} lignes. Touche une ligne pour la classer seule.` : 'Il reste une ligne.') + '</p>' + l.slice(0, 200).map(o => `<div class="une"><h3 class="jour">${jourFr(o.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</h3>${causale([o])}${ligneOp(o)}</div>`).join('')); }
+function feuilleGroupe(g) { if (!g) return feuille.close(); const l = [...g.l].sort((a, b) => a.date < b.date ? 1 : -1); ouvrirFeuille(titre(E.file === 'pour' && E.par === 'cat' ? nomCat(l[0].cat) || 'À classer' : titreVerif(l[0])) + '<p class="doux">' + (g.l.length > 1 ? `Il reste ${g.l.length} lignes. Touche une ligne pour la classer seule.` : 'Il reste une ligne.') + '</p>' + l.slice(0, 200).map(o => `<div class="une"><h3 class="jour">${jourFr(o.date, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</h3>${causale([o])}${ligneOp(o)}</div>`).join('')); }
 /** Texte de la banque, seulement s'il dit plus que le nom affiché. */
 const causale = l => { const t = [...new Set(l.map(N.texteBanque))].filter(x => x && x.toLowerCase() !== N.nomLisible(l[0].marchand).toLowerCase()); return t.length ? `<div class="causale"><small><b>${t.length > 1 ? 'Textes' : 'Texte'} de la banque</b></small>${t.slice(0, 4).map(x => `<p><small>${h(x)}</small></p>`).join('')}${t.length > 4 ? `<p><small>et ${t.length - 4} autres : touche « Une par une »</small></p>` : ''}</div>` : ''; };
+const choisirMar = '<div class="pile" style="margin-bottom:10px"><button class="bord" data-a="choisirverif">Traiter un commerçant, ligne par ligne</button></div>';
 function vPour() {
   const G = groupesPour(), r = restantes(G), n = G.reduce((s, g) => s + g.l.length, 0);
   const lim = E.pourCat == null ? '' : `<p><b>Seulement ${h(nomCat(E.pourCat) || 'À classer')}.</b> <button class="lien" data-a="pourTout">Toutes les catégories</button>${E.fiche ? '<button class="lien" data-a="versFiche">Revenir à la fiche</button>' : ''}</p>`;
   if (!r.length) return `<div class="corps">${enteteVerif()}${lim}<p class="vide">Chaque dépense a son destinataire.</p></div>`;
   const { k, l, t } = r[0], o = l[0];
-  return `<div class="corps">${enteteVerif()}${lim}<p class="doux">${n} dépense${n > 1 ? 's' : ''} sans destinataire. Regrouper <button class="lien" data-a="par" data-id="${E.par === 'cat' ? 'marchand' : 'cat'}">${E.par === 'cat' ? 'par commerçant' : "par type d'achat, plus rapide"}</button> ${revoir()}</p>
-  <div class="carte"><h2>${h(E.par === 'cat' ? nomCat(o.cat) || 'À classer' : N.nomLisible(o.marchand) || 'Sans nom')}</h2><p><b>${eur(t)}</b> · ${periodeGroupe(l)}<br><small>${h(E.par === 'cat' ? [...new Set(l.map(x => x.marchand))].slice(0, 4).join(', ') : `${nomCat(o.cat) || 'À classer'} · ${nomC(o.compte)}`)}</small></p>${E.par === 'cat' ? '' : causale(l) + quiEst(o.marchand)}<p>Pour qui ? Plusieurs réponses possibles.</p>${choixPour('pq', E.pq)}
+  return `<div class="corps">${enteteVerif()}${lim}<p class="doux">${n} dépense${n > 1 ? 's' : ''} sans destinataire. Regrouper <button class="lien" data-a="par" data-id="${E.par === 'cat' ? 'marchand' : 'cat'}">${E.par === 'cat' ? 'par commerçant' : "par type d'achat, plus rapide"}</button> ${revoir()}</p>${E.par === 'cat' ? '' : choisirMar}
+  <div class="carte"><h2>${h(E.par === 'cat' ? nomCat(o.cat) || 'À classer' : titreVerif(o))}</h2><p><b>${eur(t)}</b> · ${periodeGroupe(l)}<br><small>${h(E.par === 'cat' ? [...new Set(l.map(x => x.marchand))].slice(0, 4).join(', ') : `${nomCat(o.cat) || 'À classer'} · ${nomC(o.compte)}`)}</small></p>${E.par === 'cat' ? '' : nomsReunis(l) + causale(l) + quiEst(o.marchand) + boutonRapp(o)}<p>Pour qui ? Plusieurs réponses possibles.</p>${choixPour('pq', E.pq)}
   <div class="pile"><button class="plein" data-a="pqok" data-id="${h(k)}"${E.pq.length ? '' : ' disabled'}>${E.pq.length ? `${h(nomsPour(E.pq))}${l.length > 1 ? ` : appliquer aux ${l.length}` : ''}` : 'Choisis au moins une personne'}</button></div></div>
   <div class="duo" style="margin-top:12px"><button class="bord" data-a="passer" data-id="${h(k)}">Passer</button><button class="bord" data-a="${l.length > 1 ? 'voirgrp' : 'op'}" data-id="${h(l.length > 1 ? k : o.id)}">${l.length > 1 ? 'Une par une' : 'Détails'}</button></div></div>`;
 }
 function vVerifier() {
+  if (C.mar) return vMar();
   if (E.file === 'pour') return vPour();
   const G = groupes(), n = G.reduce((s, g) => s + g.l.length, 0), r = restantes(G);
   const nc = ops.filter(o => !o.supprime && o.motif === 'carburant').length, np = N.propositions(ops, C.regles).reduce((s, g) => s + g.l.length, 0);
@@ -215,8 +255,8 @@ function vVerifier() {
     : o.motif === 'credit' ? act('contribution:partenaire', `De ${h(nomC('conjoint'))}`) + act('contribution:perso', 'De moi') + `<button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Ni l'un ni l'autre</button>`
     : o.motif === 'double' ? act('ok', 'Deux vrais achats, garder') + `<button class="bord danger" data-a="grp" data-id="${h(k)}" data-n="sup">C'est un doublon, supprimer celui-ci</button>` : o.motif === 'separer' ? '' : o.nature === 'revenu' && !o.motif ? (N.sansAccent(o.marchand).includes(N.sansAccent(nomC('conjoint'))) ? act('transfert', `De ${h(nomC('conjoint'))} : pas un revenu`) + `<button class="bord" data-a="rembourse" data-id="${h(k)}">C'est un remboursement</button><button class="bord" data-a="grp" data-id="${h(k)}" data-n="ok">Garder « Revenu »</button>` : act('ok', 'Garder « Revenu »') + `<button class="bord" data-a="rembourse" data-id="${h(k)}">C'est un remboursement</button><button class="bord" data-a="grp" data-id="${h(k)}" data-n="transfert">Pas un revenu : argent déplacé</button>`) : o.nature !== 'depense' ? act('ok', `Garder « ${h(o.nature === 'depense' ? nomCat(o.cat) : N.NATURES[o.nature])} »`) : '';
   const s = b.cat || propose(o), quoi = [nomCat(s), nomsPour(pv), b.voy ?? o.voyage].filter(Boolean).join(' · ');
-  return `<div class="corps">${enteteVerif()}${nc > 1 ? `<div class="carte"><p class="motif">${nc} dépenses sont marquées « Carburant » par erreur dans ton classeur.</p><p><small>L'application retire ce mot et propose une catégorie d'après le nom du commerçant, sinon « À classer ». Tes propres réponses ne changent pas.</small></p><div class="pile"><button class="plein" data-a="carburant">Corriger d'un coup</button></div></div>` : ''}${np > 2 ? `<button class="bord" data-a="propositions" style="margin-bottom:10px">${np} opérations que je sais classer : voir la liste</button>` : ''}<small>${n} opération${n > 1 ? 's' : ''}, regroupée${n > 1 ? 's' : ''} en ${G.length} question${G.length > 1 ? 's' : ''}. Les plus gros montants d'abord. ${revoir()}</small>
-  <div class="carte"><h2>${h(N.nomLisible(o.marchand) || 'Sans nom')}</h2><p><b>${eur(t)}</b> · ${periodeGroupe(l)}<br><small>${h(nomC(o.compte))} · ${h(nomC(o.moyen))}${o.type ? ' · ' + h(o.type) : ''}</small>${simple && l.length > 1 ? ` <button class="lien" data-a="voirgrp" data-id="${h(k)}">Une par une</button>` : ''}</p>${causale(l)}${simple ? quiEst(o.marchand) : ''}${o.motif ? `<p class="motif">${N.MOTIFS[o.motif]}</p>` : ''}
+  return `<div class="corps">${enteteVerif()}${nc > 1 ? `<div class="carte"><p class="motif">${nc} dépenses sont marquées « Carburant » par erreur dans ton classeur.</p><p><small>L'application retire ce mot et propose une catégorie d'après le nom du commerçant, sinon « À classer ». Tes propres réponses ne changent pas.</small></p><div class="pile"><button class="plein" data-a="carburant">Corriger d'un coup</button></div></div>` : ''}${np > 2 ? `<button class="bord" data-a="propositions" style="margin-bottom:10px">${np} opérations que je sais classer : voir la liste</button>` : ''}<small>${n} opération${n > 1 ? 's' : ''}, regroupée${n > 1 ? 's' : ''} en ${G.length} question${G.length > 1 ? 's' : ''}. Les plus gros montants d'abord. ${revoir()}</small>${choisirMar}
+  <div class="carte"><h2>${h(titreVerif(o))}</h2><p><b>${eur(t)}</b> · ${periodeGroupe(l)}<br><small>${h(nomC(o.compte))} · ${h(nomC(o.moyen))}${o.type ? ' · ' + h(o.type) : ''}</small>${simple && l.length > 1 ? ` <button class="lien" data-a="voirgrp" data-id="${h(k)}">Une par une</button>` : ''}</p>${nomsReunis(l)}${causale(l)}${simple ? quiEst(o.marchand) + boutonRapp(o) : ''}${o.motif ? `<p class="motif">${N.MOTIFS[o.motif]}</p>` : ''}
   ${o.nature === 'depense' || o.nature === 'remboursement' ? `<p class="question">Pour qui ? (facultatif)</p>${choixPour('pq', pv, `data-id="${h(k)}"`)}<div class="tags" style="padding-left:0">${choixVoyage('v|' + k, b.voy ?? o.voyage)}</div>` : ''}<div class="pile">${rapide}</div></div>${o.nature === 'depense' || o.nature === 'remboursement' ? `<p class="question">Quel type d'achat ?</p>${tuiles('cht', s, k, s || '')}` : ''}
   <div class="valide">${simple ? `<button class="plein" data-a="valgrp" data-id="${h(k)}"${s ? '' : ' disabled'}>${s ? `Valider${l.length > 1 ? ` les ${l.length}` : ''}<small>${h(quoi)}</small>` : "Choisis un type d'achat"}</button>` : ''}<div class="duo"><button class="bord" data-a="passer" data-id="${h(k)}">Passer</button>${simple ? `<button class="bord" data-a="details" data-id="${h(k)}">Ajouter des détails</button>` : `<button class="bord" data-a="${l.length > 1 ? 'voirgrp' : 'op'}" data-id="${h(l.length > 1 ? k : o.id)}">${l.length > 1 ? 'Une par une' : 'Détails'}</button>`}</div></div></div>`;
 }
@@ -271,7 +311,7 @@ async function majPrevus(l) { C.prevus = l; C.modifs++; await ecrire(); }
 const changer = (id, x) => C.prevus.map(p => p.id === id ? { ...p, ...x, maj: maintenant() } : p);
 const AXES = { cat: "Type d'achat", sous: 'Détail du type', pour: 'Pour qui (à parts égales)', ensemble: 'Pour qui (ensemble)', contexte: 'Contexte', voyage: 'Voyage', marchand: 'Commerçant', compte: 'Qui paie (compte)', moyen: 'Moyen de paiement' };
 const libelleAxe = (axe, k) => axe === 'cat' ? nomCat(k) : axe === 'compte' || axe === 'moyen' ? nomC(k) : axe === 'pour' || axe === 'ensemble' ? (k.split('+').every(p => C.libelles[p]) ? nomsPour(k.split('+')) : k) : k;
-const VUES = () => ({ moi: ['Moi, perso', 'Ce que tu paies, rien que pour toi.'], famille: ['Famille, payé par moi', 'Ce que tu paies pour la famille : achats pour d\'autres que toi, et versements au compte joint.'], nous: [`${nomC('conjoint')} / moi`, 'Toutes les dépenses familiales, peu importe qui paie. Les achats strictement perso sont exclus.'], personne: ['Par personne', 'Tout ce qui est acheté pour cette personne, peu importe qui paie. Un achat pour plusieurs est divisé en parts égales.'], tout: ['Tout', 'Toutes les dépenses enregistrées. Le versement au compte joint ne compte que pour la part sans détail.'] });
+const VUES = () => ({ moi: ['Moi, perso', 'Ce que tu paies, rien que pour toi.'], famille: ['Famille, payé par moi', 'Ce que tu paies pour la famille : achats pour d\'autres que toi, et versements au compte joint.'], nous: [`${nomC('conjoint')} / moi`, 'Toutes les dépenses familiales, peu importe qui paie. Les achats strictement perso sont exclus.'], personne: ['Par personne', 'Tout ce qui est acheté pour cette personne, peu importe qui paie. Un achat pour plusieurs est divisé en parts égales.'], marchand: ['Par commerçant', 'Tout ce qui est acheté chez ce commerçant, peu importe qui paie et pour qui.'], tout: ['Tout', 'Toutes les dépenses enregistrées. Le versement au compte joint ne compte que pour la part sans détail.'] });
 /** Chaque année garde sa couleur, quelle que soit la sélection. */
 const teinte = a => `var(--an${((a - 2025) % 4 + 4) % 4})`;
 const variation = (n, p) => p > 0 ? `${n >= p ? '+' : '−'}${Math.abs(Math.round((n - p) / p * 100))} %` : '';
@@ -329,9 +369,26 @@ function vFiche() {
   ${vSous.length > 1 ? `<h2>Détail du type</h2>${barres(vSous, K, { nom: k => k, act: 'ficheSous', tot: t })}` : ''}
   ${vMar.length ? `<h2>Principaux commerçants</h2>${barres(vMar.slice(0, 10), K, { nom: k => k, act: 'ficheMar', tot: t })}` : ''}</div>`;
 }
+/** Nombre d'achats de la période et moyenne par mois de l'année. */
+function bilanMar(l, sel, V) {
+  const x = sel.filter(o => o.nature === 'depense' && N.effet(o, V)), n = x.length, t = sel.reduce((s, o) => s + N.effet(o, V), 0), m = new Set(sel.map(o => o.date.slice(0, 7))).size;
+  return n ? `<br>${n} achat${n > 1 ? 's' : ''}${!E.mois && m > 1 ? `, ${eur(t / m, false)} par mois en moyenne sur ${m} mois` : ''}` : '<br>aucun achat sur cette période';
+}
+/** Personne ou commerçant choisi dans la vue d'analyse. */
+const persA = () => E.vue === 'marchand' ? E.marA ??= classeMar()[0]?.[0] : E.pers;
+/** Commerçants du plus gros total au plus petit : sur l'année affichée d'abord, puis les autres. */
+function classeMar() {
+  const t = new Map(), an = String(E.an || ''); for (const o of actives()) if (o.nature === 'depense' || o.nature === 'remboursement') { const k = nomVerif(o), x = t.get(k) || t.set(k, [k, 0, 0]).get(k); x[2] -= o.montant; if (o.date.startsWith(an)) x[1] -= o.montant; }
+  return [...t.values()].filter(x => x[0] !== 'Sans nom').sort((a, b) => b[1] - a[1] || b[2] - a[2]);
+}
+function pucesMar() {
+  const l = classeMar(), v = l.slice(0, 7).map(x => x[0]); if (E.marA && !v.includes(E.marA)) v.unshift(E.marA);
+  return `<div class="puces" style="margin-top:8px">${v.map(k => `<button data-a="marA" data-id="${h(k)}" aria-pressed="${E.marA === k}">${h(majuscule(k))}</button>`).join('')}${l.length > 7 ? `<button data-a="autreMar">Autre… (${l.length})</button>` : ''}</div>`;
+}
+const listeMarA = q => { const m = N.sansAccent(q), l = classeMar().filter(x => !m || N.sansAccent(x[0]).includes(m)); return l.slice(0, 80).map(x => `<button type="button" class="march" data-a="marA" data-id="${h(x[0])}">${h(majuscule(x[0]))}<small>${eur(x[1])} en ${E.an}</small></button>`).join('') + (l.length > 80 ? `<p class="doux">Et ${l.length - 80} autres : cherche par nom.</p>` : '') || '<p class="doux">Aucun commerçant avec ce nom.</p>'; };
 function vAnalyse() {
   if (E.fiche) return vFiche();
-  const l = actives(), V = { vue: E.vue, pers: E.pers, J: N.moisJoint(ops) }, vues = VUES();
+  const l = actives(), V = { vue: E.vue, pers: persA(), J: N.moisJoint(ops) }, vues = VUES();
   if (!l.length) return `<div class="corps"><h1 style="padding:14px 0">Analyse</h1><p class="vide">Tes analyses apparaîtront dès la première dépense.</p></div>`;
   const an = E.an ??= +l.reduce((m, o) => o.date > m ? o.date : m, '').slice(0, 4), mm = E.mois && String(E.mois).padStart(2, '0');
   const sel = l.filter(o => o.date.startsWith(E.mois ? `${an}-${mm}` : `${an}`)), b = N.bilan(sel, V), auj = aujourdhui(), sp = sel.filter(o => N.sansPour(o) && (o.compte === 'perso' || E.vue === 'personne'));
@@ -346,11 +403,11 @@ function vAnalyse() {
   const reste = top.slice(5).reduce((s, x) => s + x[1], 0), rang = (n, x, k) => `<${k ? `button data-a="topcat" data-id="${h(k)}"` : 'div'} class="top"><span>${h(n)}</span><b>${eur(x, false)}</b><small>${Math.round(x / tt * 100)} %</small><i style="width:${Math.min(100, Math.max(1, x / top[0][1] * 100))}%"></i></${k ? 'button' : 'div'}>`;
   const ceMois = E.mois === +auj.slice(5, 7) && an === +auj.slice(0, 4);
   return `<div class="tete"><div class="puces periodes"><button data-a="periode" data-id="mois" aria-pressed="${ceMois}">Ce mois</button><button data-a="periode" data-id="an" aria-pressed="${!E.mois}">Année</button></div><div class="periode"><button data-a="an" data-id="-1" aria-label="Période précédente">‹</button><b>${E.mois ? MOIS[E.mois - 1] + ' ' : ''}${an}</b><button data-a="an" data-id="1" aria-label="Période suivante">›</button></div>
-  <div class="gros">${eur(b.net, false)}</div><p style="text-align:center;margin:4px auto"><small>${h(E.vue === 'personne' && E.pers === 'couple' ? 'en couple' : E.vue === 'personne' ? 'pour ' + nomC(E.pers) : vues[E.vue][0])}${cmp.mois.length ? `<br>${variation(cmp.n, cmp.p)} par rapport à ${an - 1} (${eur(cmp.n, false)} contre ${eur(cmp.p, false)}, sur ${cm}${coupe ? ', au même jour' : ''})` : ''}</small></p></div>
-  <div class="corps"><div class="puces" style="margin-top:12px">${Object.entries(vues).map(([i, [n]]) => `<button data-a="vue" data-id="${i}" aria-pressed="${E.vue === i}">${h(n)}</button>`).join('')}</div>${E.vue === 'personne' ? `<div class="pour rang" style="margin-top:8px">${[...C.membres, 'couple'].map(m => `<button data-a="pers" data-id="${h(m)}" aria-pressed="${E.pers === m}">${h(nomC(m))}</button>`).join('')}</div>` : ''}
+  <div class="gros">${eur(b.net, false)}</div><p style="text-align:center;margin:4px auto"><small>${h(E.vue === 'personne' && E.pers === 'couple' ? 'en couple' : E.vue === 'personne' ? 'pour ' + nomC(E.pers) : E.vue === 'marchand' ? 'chez ' + majuscule(E.marA || '') : vues[E.vue][0])}${E.vue === 'marchand' ? bilanMar(l, sel, V) : ''}${cmp.mois.length ? `<br>${variation(cmp.n, cmp.p)} par rapport à ${an - 1} (${eur(cmp.n, false)} contre ${eur(cmp.p, false)}, sur ${cm}${coupe ? ', au même jour' : ''})` : ''}</small></p></div>
+  <div class="corps"><div class="puces" style="margin-top:12px">${Object.entries(vues).map(([i, [n]]) => `<button data-a="vue" data-id="${i}" aria-pressed="${E.vue === i}">${h(n)}</button>`).join('')}</div>${E.vue === 'personne' ? `<div class="pour rang" style="margin-top:8px">${[...C.membres, 'couple'].map(m => `<button data-a="pers" data-id="${h(m)}" aria-pressed="${E.pers === m}">${h(nomC(m))}</button>`).join('')}</div>` : E.vue === 'marchand' ? pucesMar() : ''}
   <p class="doux">${E.vue === 'personne' && E.pers === 'couple' ? `Les achats pour ${h(nomC('moi').toLowerCase())} et ${h(nomC('conjoint'))} seulement, en entier. Ils comptent aussi pour moitié dans le total de chacun.` : vues[E.vue][1]}${E.vue === 'personne' && E.pers !== 'couple' ? ` Dont ${eur(sel.reduce((s, o) => s + (o.pour.length === 1 ? N.effet(o, V) : 0), 0))} rien que pour ${h(nomC(E.pers))}.` : ''}</p>
-  ${sp.length && E.vue !== 'tout' ? `<p class="motif">${sp.length} dépense${sp.length > 1 ? 's' : ''} (${eur(sp.reduce((s, o) => s - o.montant, 0), false)}) sans « pour qui » ${sp.length > 1 ? 'ne sont pas comptées' : "n'est pas comptée"} ici. <button class="lien" data-a="versPour">Préciser</button></p>` : ''}${E.vue === 'nous' ? etat(sel) : ''}
-  ${b.nAVerifier ? `<p class="motif">${b.nAVerifier} opération${b.nAVerifier > 1 ? 's' : ''} à vérifier (${eur(b.aVerifier, false)}) : la répartition peut encore changer. <button class="lien" data-a="onglet" data-id="verifier">Vérifier</button></p>` : ''}${vides.length ? `<p class="doux">Aucune donnée pour : ${vides.join(', ').toLowerCase()}.</p>` : ''}
+  ${sp.length && !['tout', 'marchand'].includes(E.vue) ? `<p class="motif">${sp.length} dépense${sp.length > 1 ? 's' : ''} (${eur(sp.reduce((s, o) => s - o.montant, 0), false)}) sans « pour qui » ${sp.length > 1 ? 'ne sont pas comptées' : "n'est pas comptée"} ici. <button class="lien" data-a="versPour">Préciser</button></p>` : ''}${E.vue === 'nous' ? etat(sel) : ''}
+  ${b.nAVerifier ? `<p class="motif">${b.nAVerifier} opération${b.nAVerifier > 1 ? 's' : ''} à vérifier (${eur(b.aVerifier, false)}) : la répartition peut encore changer. <button class="lien" ${E.vue === 'marchand' ? `data-a="allermar" data-id="${h(E.marA)}"` : 'data-a="onglet" data-id="verifier"'}>Vérifier</button></p>` : ''}${vides.length ? `<p class="doux">Aucune donnée pour : ${vides.join(', ').toLowerCase()}.</p>` : ''}
   ${top.length ? `<h2>Où part l'argent</h2>${top.slice(0, 5).map(([k, x]) => rang(libelleAxe('cat', k), x, k === 'Versement au compte joint' ? '' : k)).join('')}${reste > 0 ? rang(`Tout le reste (${top.length - 5})`, reste) : ''}` : '<p class="vide">Aucune dépense sur cette période.</p>'}
   ${gros.length ? `<h2>Les plus grosses dépenses</h2>${gros.map(ligneOp).join('')}` : ''}
   ${choixAnnees(K)}
@@ -358,10 +415,43 @@ function vAnalyse() {
   <details><summary>Voir en tableau</summary><table><tr><th>Mois</th>${Y.map(a => `<th>${a}</th>`).join('')}</tr>${MOIS.map((m, i) => `<tr><td>${m}</td>${T.map(t => `<td>${eur(t[i], false)}</td>`).join('')}</tr>`).join('')}</table></details>
   <h2>Comparer en détail${E.mois ? `, ${MOIS[E.mois - 1].toLowerCase()}` : ''}</h2><select id="axe" aria-label="Répartir par">${options(Object.entries(AXES), E.axe)}</select>
   ${caseMemes(K)}
-  ${E.axe === 'cat' ? '<p class="doux">Touche une catégorie pour voir qui a payé et pour qui.</p>' : ''}${barres(v.slice(0, E.axe === 'marchand' ? 30 : 60), K, { nom: k => libelleAxe(E.axe, k), titreAct: k => E.axe === 'cat' && k !== 'Versement au compte joint' })}
+  ${E.axe === 'cat' && E.vue !== 'marchand' ? '<p class="doux">Touche une catégorie pour voir qui a payé et pour qui.</p>' : ''}${E.axe === 'marchand' ? `<p class="doux">Touche un nom pour tout voir. Le même commerçant apparaît sous plusieurs noms ? Rapproche-les.</p><div class="pile"><button class="bord" data-a="rapp">Rapprocher des commerçants</button></div>` : ''}${barres(v.slice(0, E.axe !== 'marchand' ? 60 : E.tousMar ? v.length : 30), K, { nom: k => libelleAxe(E.axe, k), titreAct: k => (E.axe === 'cat' || E.axe === 'marchand') && k !== 'Versement au compte joint' })}${E.axe === 'marchand' && v.length > 30 ? `<div class="pile"><button class="bord" data-a="tousMar">${E.tousMar ? 'Voir seulement les 30 premiers' : `Voir les ${v.length} commerçants`}</button></div>` : ''}
   <details class="pli"><summary>Dépenses récurrentes repérées (${Math.min(15, rec.length)})</summary>${rec.length ? rec.slice(0, 15).map(r => `<div class="op" style="grid-template-columns:minmax(0,1fr) auto"><span><strong>${h(r.nom)}</strong><small>vue sur ${r.mois} mois, dernière le ${jourFr(r.dernier, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><span class="m">≈ ${eur(r.montant)}</span></div>`).join('') : '<p class="doux">Rien de régulier sur au moins 3 mois.</p>'}</details>
   <details class="pli"><summary>Comment ce total est calculé</summary><table>${(E.vue === 'tout' ? x => x : x => x.slice(0, 3))([['Dépenses', b.brut], ['Remboursements déduits', -b.rembourse], ['Dépenses nettes', b.net], ['Revenus (à part)', b.revenus], ['Transferts (non comptés)', b.transferts], ["Retraits d'espèces (non comptés)", b.retraits]]).map(([a, x]) => `<tr><td>${a}</td><td>${eur(x)}</td></tr>`).join('')}</table>
   ${b.retraits && E.vue === 'tout' ? `<p class="doux">Un retrait n'est pas encore une dépense : note tes achats en liquide avec le moyen « ${h(nomC('especes'))} ». Liquide pas encore détaillé, toutes périodes : ${comptes().filter(([i]) => i !== 'partenaire').map(([i, n]) => `${h(n)} ${eur(N.poche(l, i))}`).join(', ')}.</p>` : ''}</details></div>`;
+}
+// ---------- Commerçants : tout voir, rapprocher ----------
+const opsDe = nom => actives().filter(o => (o.nature === 'depense' || o.nature === 'remboursement') && N.nomCommercant(o.marchand) === nom);
+function feuilleMarchand(nom) {
+  const l = opsDe(nom), g = C.groupes.find(x => x.nom === nom), an = new Map(), net = x => x.reduce((s, o) => s - o.montant, 0); if (!l.length) return feuille.close();
+  for (const o of l) { const a = o.date.slice(0, 4); (an.get(a) || an.set(a, []).get(a)).push(o); }
+  const noms = N.clesVues(l), d = l.map(o => o.date).sort(), j = x => jourFr(x, { day: 'numeric', month: 'short', year: 'numeric' }), dep = l.filter(o => o.nature === 'depense');
+  ouvrirFeuille(`${titre(nom)}<div class="gros">${eur(net(l))}</div><p class="doux" style="text-align:center">${dep.length} achat${dep.length > 1 ? 's' : ''}${l.length > dep.length ? `, ${l.length - dep.length} remboursement${l.length - dep.length > 1 ? 's' : ''}` : ''}${dep.length ? `, ${eur(net(dep) / dep.length)} en moyenne` : ''}<br>${d[0] === d.at(-1) ? j(d[0]) : `du ${j(d[0])} au ${j(d.at(-1))}`}, tous comptes</p>
+  <table><tr><th>Année</th><th>Opérations</th><th>Total net</th></tr>${[...an].sort((a, b) => b[0] - a[0]).map(([a, x]) => `<tr><td>${a}</td><td>${x.length}</td><td>${eur(net(x))}</td></tr>`).join('')}</table>
+  <div class="pile"><button class="plein" data-a="toutvoir" data-id="${h(nom)}">Tout voir (${l.length})</button><button class="bord" data-a="bilanmar" data-id="${h(nom)}">Bilan par mois et par année</button><button class="bord" data-a="rapp" data-id="${h(nom)}">${g ? 'Modifier le rapprochement' : "Rapprocher d'autres noms"}</button>${g ? `<button class="bord" data-a="separernoms" data-id="${h(nom)}">Séparer à nouveau</button>` : ''}</div>
+  ${noms.length > 1 ? `<h2>Noms regroupés</h2>${noms.map(x => `<p>${h(x.k)}<br><small>${x.n} opération${x.n > 1 ? 's' : ''} · ${eur(x.t)}</small></p>`).join('')}` : ''}`);
+}
+const motRapp = () => N.sansAccent(E.rapp.q).replace(/[^a-z&' ]/g, ' ').replace(/\s+/g, ' ').trim();
+/** Noms affichés dans la feuille, avec leur coche : ceux du groupe, ceux du mot cherché, ceux cochés à la main. */
+function lignesRapp() {
+  const R = E.rapp, q = motRapp(); return R.vues.flatMap(x => {
+    const g = N.groupeDe(x.k), ailleurs = g && g.nom !== R.ancien ? g.nom : '', m = q.length >= 3 && x.k.includes(q), mis = R.choix.get(x.k) ?? (R.base.has(x.k) || (m && !ailleurs));
+    return m || mis || R.base.has(x.k) ? [{ ...x, mis, ailleurs }] : [];
+  });
+}
+function corpsRapp() {
+  const l = lignesRapp(), on = l.filter(x => x.mis), q = motRapp(), idees = l.length ? [] : N.rapprochementsPossibles(E.rapp.vues).slice(0, 8);
+  return `${l.map(x => `<label class="choix-l"><input type="checkbox" data-rapp="${h(x.k)}"${x.mis ? ' checked' : ''}><span><b>${h(x.k)}</b><small>${x.n} opération${x.n > 1 ? 's' : ''}${x.ailleurs ? ` · déjà dans « ${h(x.ailleurs)} »` : ''}</small></span><b>${eur(x.t)}</b></label>`).join('')}
+  ${l.length ? `<p><b>${on.length} nom${on.length > 1 ? 's' : ''} coché${on.length > 1 ? 's' : ''} : ${eur(on.reduce((s, x) => s + x.t, 0))}</b></p>` : q.length >= 3 ? '<p class="doux">Aucun commerçant avec ce nom.</p>' : ''}
+  ${idees.length && q.length < 3 ? `<p class="doux">Noms qui se ressemblent :</p><div class="puces">${idees.map(x => `<button type="button" data-a="rappmot" data-id="${h(x.mot)}">${h(majuscule(x.mot))} (${x.noms})</button>`).join('')}</div>` : ''}`;
+}
+function feuilleRapp() {
+  const R = E.rapp;
+  ouvrirFeuille(`${titre('Rapprocher des commerçants')}<form id="frapp" autocomplete="off"><p class="doux">Cherche un nom, décoche ce qui n'en fait pas partie. Tes opérations ne changent pas, ces noms sont seulement comptés et vérifiés ensemble.</p>
+  <label>Chercher<input id="qrapp" type="search" placeholder="Ex. Vinted" value="${h(R.q)}"></label><div id="lrapp">${corpsRapp()}</div>
+  <label>Nom à afficher<input name="nom" maxlength="40" value="${h(R.nom)}"></label>
+  <label class="case"><input type="checkbox" name="futur"${R.futur ? ' checked' : ''}>Ajouter aussi les prochains noms qui contiennent le mot cherché</label>
+  <div class="pile"><button class="plein">Rapprocher</button></div></form>`);
 }
 function vReglages() {
   const j = C.sauvegarde ? Math.floor((Date.now() - Date.parse(C.sauvegarde)) / 864e5) : null;
@@ -533,7 +623,7 @@ const A = {
     apprendre(o, C.regles); if (s.freq && ['depense', 'contribution'].includes(o.nature)) o.prevu = creerPrevu(o, s.freq, s.fin); if (s.compte !== 'partenaire') C.dernier = { compte: s.compte, moyen: s.moyen }; await ecrire([o]); annulation = { mod: [], sup: [o.id], prevu: o.prevu }; E.s = vierge(); rendre();
     toast(`${eur(m)} enregistré${o.prevu ? ' et programmé' : ''}`, [['annuler', 'Annuler', ''], ['precision', 'Préciser', o.id]]);
   },
-  annuler: async () => { if (!annulation) return; const a = annulation; annulation = null; if (a.regles) C.regles = a.regles; if (a.br) { const R = (C.rang ??= {}).classer ??= { passes: [] }; R.en = a.br.k; R.br = a.br; } if (a.prevu) C.prevus = C.prevus.filter(p => p.id !== a.prevu); await ecrire(a.mod, a.sup); $('#toast').className = ''; rendre(true); },
+  annuler: async () => { if (!annulation) return; const a = annulation; annulation = null; if (a.regles) C.regles = a.regles; if (a.groupes) { C.groupes = a.groupes; E.marA = a.marA; if (a.marnom && C.mar) C.mar.nom = a.marnom; } if (a.mar && C.mar) { C.mar.faits = C.mar.faits.filter(i => i !== a.mar); ops = ops.map(o => a.mod.find(x => x.id === o.id) || o); ouvrirLigne(a.mar); } if (a.br) { const R = (C.rang ??= {}).classer ??= { passes: [] }; R.en = a.br.k; R.br = a.br; } if (a.prevu) C.prevus = C.prevus.filter(p => p.id !== a.prevu); await ecrire(a.mod, a.sup); $('#toast').className = ''; rendre(true); },
   precision: d => { $('#toast').className = ''; feuillePrecision(d.id); },
   preciserPour: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { pour: basculer(o.pour, d.v) }, maintenant()); apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
   preciser: async d => { const o = ops.find(x => x.id === d.id), y = N.modifier(o, { [d.k]: o[d.k] === d.v ? '' : d.v }, maintenant()); if (d.k === 'sous') apprendre(y, C.regles); await ecrire([y]); const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
@@ -555,16 +645,16 @@ const A = {
     const b = brouillon(d.id), o = g.l[0]; feuilleOp(o.id); const f = $('#fop');
     f.cat.value = b.cat || propose(o) || ''; f.cat.dispatchEvent(new Event('change', { bubbles: true })); if (b.pour) f.querySelectorAll('[name=pour]').forEach(c => { c.checked = b.pour.includes(c.value); }); if (b.voy != null) f.voyage.value = b.voy; if (b.voy && !o.contexte) f.contexte.value = 'Voyage';
   },
-  pqok: async d => { const g = groupesPour().find(x => x.k === d.id); if (!g || !E.pq.length) return; const t = maintenant(), regles = structuredClone(C.regles), pour = [...E.pq], y = g.l.map(o => N.modifier(o, { pour }, t)); if (E.par !== 'cat') apprendre(y[0], C.regles); await ecrire(y); annulation = { mod: g.l, sup: [], regles }; E.pq = []; rendre(); toast(`${nomsPour(pour)} : ${y.length} dépense${y.length > 1 ? 's' : ''}`, [['annuler', 'Annuler', '']]); },
+  pqok: async d => { const g = groupesPour().find(x => x.k === d.id); if (!g || !E.pq.length) return; const t = maintenant(), regles = structuredClone(C.regles), pour = [...E.pq], y = g.l.map(o => N.modifier(o, { pour }, t)); if (E.par !== 'cat') parNom(y).forEach(o => apprendre(o, C.regles)); await ecrire(y); annulation = { mod: g.l, sup: [], regles }; E.pq = []; rendre(); toast(`${nomsPour(pour)} : ${y.length} dépense${y.length > 1 ? 's' : ''}`, [['annuler', 'Annuler', '']]); },
   voirgrp: d => { E.serie = d.id; feuilleGroupe(serie()); },
   grp: async d => {
     const g = groupes().find(x => x.k === d.id); if (!g) return; const [n, cpt] = (d.n || '').split(':'), b = brouillon(d.id), t = maintenant(), regles = structuredClone(C.regles);
     const y = g.l.map(o => d.n === 'sup' ? { ...o, supprime: true, maj: t } : N.modifier(o, { ...(d.cat ? { cat: d.cat, sous: d.cat === o.cat ? o.sous : '' } : d.n !== 'ok' ? { nature: n, montant: N.signer(n, o.montant, o.montant), cat: '', sous: '', pour: [], ...(cpt ? { compte: cpt } : {}) } : {}), ...(b.pour ? { pour: [...b.pour] } : {}), ...(b.voy === '' ? { voyage: '' } : avecVoyage(o, b.voy)), ...d.plus, ...(o.motif === 'carburant' && d.cat ? { type: '' } : {}), aVerifier: false, motif: '' }, t));
-    if (d.n !== 'sup') apprendre(y[0], C.regles); await ecrire(y); annulation = { mod: g.l, sup: [], regles, br: b }; rendre();
+    if (d.n !== 'sup') parNom(y).forEach(o => apprendre(o, C.regles)); await ecrire(y); annulation = { mod: g.l, sup: [], regles, br: b }; rendre();
     toast(d.n === 'sup' ? 'Doublon supprimé' : `${y.length > 1 ? `${y.length} opérations classées` : 'Classé'}`, [['annuler', 'Annuler', '']]);
   },
   an: d => { if (E.mois) { E.mois += +d.id; if (E.mois < 1) { E.mois = 12; E.an--; } if (E.mois > 12) { E.mois = 1; E.an++; } } else E.an += +d.id; rendre(true); },
-  mois: d => { E.mois = E.mois === +d.id ? null : +d.id; rendre(true); }, vue: d => { E.vue = d.id; rendre(true); }, pers: d => { E.pers = d.id; rendre(true); }, versPour: () => { E.onglet = 'verifier'; E.file = 'pour'; E.pq = []; E.pourCat = null; rendre(); },
+  mois: d => { E.mois = E.mois === +d.id ? null : +d.id; rendre(true); }, vue: d => { E.vue = d.id; rendre(true); }, pers: d => { E.pers = d.id; rendre(true); }, versPour: () => { C.mar = null; E.onglet = 'verifier'; E.file = 'pour'; E.pq = []; E.pourCat = null; rendre(); },
   payeur: d => { E.payeur = d.id; rendre(true); }, prevu: d => feuillePrevu(C.prevus.find(p => p.id === d.id)),
   repeter: async d => { const o = ops.find(x => x.id === d.id), p = planDe(o); if (p) await majPrevus(d.v ? changer(p.id, { freq: d.v }) : changer(p.id, { supprime: true })); else if (d.v) { const id = creerPrevu(o, d.v); await ecrire([{ ...o, prevu: id, maj: maintenant() }]); } const s = feuille.scrollTop; feuillePrecision(d.id); feuille.scrollTop = s; },
   moisav: d => { const x = document.getElementById('m-' + d.id); if (x) { x.open = true; x.scrollIntoView({ block: 'start' }); } else toast('Rien de programmé ce mois-là.'); },
@@ -580,9 +670,34 @@ const A = {
   ficheRetour: () => { E.fiche = null; rendre(); vue.scrollTop = E.yAna; }, versFiche: () => { E.fiche ??= E.filtre?.retour; E.onglet = 'analyse'; E.pourCat = null; rendre(); },
   ficheCompte: d => { E.fiche.compte = E.fiche.compte === d.id ? '' : d.id; rendre(true); }, ficheQui: d => { E.fiche.qui = E.fiche.qui === d.id ? '' : d.id; rendre(true); },
   ficheRep: d => { E.fiche.rep = !!d.id; if (E.fiche.qui !== 'Non précisé') E.fiche.qui = ''; rendre(true); },
-  fichePour: () => { E.pourCat = cat(E.fiche.cat) ? E.fiche.cat : ''; E.onglet = 'verifier'; E.file = 'pour'; E.pq = []; rendre(); }, pourTout: () => { E.pourCat = null; E.pq = []; rendre(); },
+  fichePour: () => { C.mar = null; E.pourCat = cat(E.fiche.cat) ? E.fiche.cat : ''; E.onglet = 'verifier'; E.file = 'pour'; E.pq = []; rendre(); }, pourTout: () => { E.pourCat = null; E.pq = []; rendre(); },
   ficheOps: () => ouvrirOps(), ficheSous: d => ouvrirOps('sous', d.id, +d.an), ficheMar: d => ouvrirOps('marchand', d.id, +d.an),
-  detail: d => { if (E.axe === 'cat' && d.id !== 'Versement au compte joint') { E.yAna = vue.scrollTop; E.fiche = { cat: d.id, compte: '', rep: E.vue === 'personne' && E.pers !== 'couple', qui: E.vue !== 'personne' ? '' : E.pers === 'couple' ? ['moi', 'conjoint'].sort().join('+') : E.pers }; return rendre(); } const m = E.mois && String(E.mois).padStart(2, '0'), a = +d.an, l = actives(), Y = [...new Set(l.map(o => +o.date.slice(0, 4)))].sort().filter(y => !E.annees || E.annees.has(y)).slice(-4), jm = N.memesMois(m ? l.filter(o => o.date.slice(5, 7) === m) : l, Y, aujourdhui()), rest = E.memes && Object.keys(jm).length > 0; E.filtre = { jm: rest && Y.length > 1 ? jm : null, debut: `${a}-${m || '01'}-01`, fin: `${a}-${m || '12'}-31`, axe: E.axe, valeur: d.id, vue: E.vue, pers: E.pers, titre: `${E.vue === 'personne' ? nomC(E.pers) + ' : ' : ''}${libelleAxe(E.axe, d.id)}, ${m ? MOIS[E.mois - 1].toLowerCase() + ' ' : ''}${a}` }; E.q = ''; E.max = 100; E.onglet = 'operations'; rendre(); },
+  marA: d => { E.marA = d.id; E.vue = 'marchand'; feuille.close(); rendre(true); }, bilanmar: d => { E.marA = d.id; E.vue = 'marchand'; E.axe = 'cat'; feuille.close(); rendre(); },
+  autreMar: () => ouvrirFeuille(`${titre('Choisir un commerçant')}<input id="qmarA" type="search" placeholder="Ex. Vinted" aria-label="Chercher un commerçant"><div id="lmarA">${listeMarA('')}</div>`),
+  tousMar: () => { E.tousMar = !E.tousMar; rendre(true); },
+  toutvoir: d => { E.yAna = vue.scrollTop; const ids = new Set(opsDe(d.id).map(o => o.id)); E.filtre = { garde: o => ids.has(o.id), vue: 'tout', ana: true, titre: `${d.id} · toutes les années` }; E.q = ''; E.max = 100; E.onglet = 'operations'; feuille.close(); rendre(); },
+  versAna: () => { E.filtre = null; E.onglet = 'analyse'; rendre(); vue.scrollTop = E.yAna; },
+  choisirverif: () => ouvrirFeuille(`${titre('Choisir un commerçant')}<input id="qverif" type="search" placeholder="Ex. Vinted" aria-label="Chercher un commerçant"><div id="lverif">${listeChoix('')}</div>`),
+  allermar: d => { C.mar = { nom: d.id, tout: false, faits: [], ouv: null, b: null }; E.onglet = 'verifier'; E.qmar = ''; E.maxMar = 100; E.serie = null; const o = lignesMar().find(simpleMar); if (o) ouvrirLigne(o.id); memoriser(); feuille.close(); rendre(); },
+  marfin: () => { C.mar = null; memoriser(); rendre(); }, martout: d => { C.mar.tout = !!d.id; E.maxMar = 100; memoriser(); rendre(); }, marplus: () => { E.maxMar += 200; $('#lmar').innerHTML = listeMar(); },
+  ligne: d => { ouvrirLigne(C.mar.ouv === d.id ? null : d.id); memoriser(); $('#lmar').innerHTML = listeMar(); document.getElementById('l-' + d.id)?.scrollIntoView({ block: 'nearest' }); },
+  marpour: d => { C.mar.b.pour = basculer(C.mar.b.pour, d.v); memoriser(); const y = vue.scrollTop; $('#lmar').innerHTML = listeMar(); vue.scrollTop = y; },
+  marok: async () => {
+    const M = C.mar, o = ops.find(x => x.id === M.ouv), b = M.b; if (!b.cat) return toast("Choisis d'abord un type d'achat.");
+    // Chaque ligne a sa propre réponse : rien n'est appris pour ce commerçant.
+    const y = N.modifier(o, { cat: b.cat, sous: b.cat === o.cat ? o.sous : '', pour: [...b.pour], note: b.note.trim(), aVerifier: false, motif: '', ...(o.motif === 'carburant' ? { type: '' } : {}) }, maintenant()), l = lignesMar(), i = l.findIndex(x => x.id === o.id);
+    M.faits = [...M.faits, o.id]; const libre = x => x.id !== o.id && simpleMar(x) && aTraiter(x) && !M.faits.includes(x.id), s = l.slice(i + 1).find(libre) || l.find(libre);
+    ouvrirLigne(s?.id); E.qmar = ''; await ecrire([y]); annulation = { mod: [o], sup: [], mar: o.id }; rendre(true); if (s) { if (!document.getElementById('l-' + s.id)) { E.maxMar = 1e4; $('#lmar').innerHTML = listeMar(); } document.getElementById('l-' + s.id)?.scrollIntoView({ block: 'center' }); }
+    toast(s ? 'Enregistré' : 'Enregistré. Tout est traité ici.', [['annuler', 'Annuler', '']]);
+  },
+  allerverif: d => { C.mar = null; E.file = 'classer'; const R = rang(); R.passes = R.passes.filter(k => k !== d.id); if (R.br?.k !== d.id) R.br = null; R.en = d.id; E.serie = null; E.pq = []; memoriser(); feuille.close(); rendre(); },
+  rapp: d => {
+    const nom = d.id || '', g = C.groupes.find(x => x.nom === nom), vues = N.clesVues(actives()), base = new Set(nom ? vues.filter(x => N.nomDeCle(x.k) === nom).map(x => x.k) : []), q = g ? g.mot : N.motCle(nom);
+    E.rapp = { ancien: g?.nom, vues, base, choix: new Map(), q, nom: g?.nom || majuscule(q || nom), nomMis: !!g, futur: g ? !!g.mot : true, op: d.op, de: nom }; feuilleRapp();
+  },
+  rappmot: d => { E.rapp.q = d.id; if (!E.rapp.nomMis) E.rapp.nom = majuscule(d.id); feuilleRapp(); },
+  separernoms: async d => { annulation = { mod: [], sup: [], groupes: C.groupes, marA: E.marA }; if (E.marA === d.id) E.marA = null; C.groupes = C.groupes.filter(g => g.nom !== d.id); await ecrire(); feuille.close(); rendre(true); toast('Noms séparés', [['annuler', 'Annuler', '']]); },
+  detail: d => { if (E.axe === 'marchand' && !d.an) return feuilleMarchand(d.id); if (E.axe === 'cat' && E.vue !== 'marchand' && d.id !== 'Versement au compte joint') { E.yAna = vue.scrollTop; E.fiche = { cat: d.id, compte: '', rep: E.vue === 'personne' && E.pers !== 'couple', qui: E.vue !== 'personne' ? '' : E.pers === 'couple' ? ['moi', 'conjoint'].sort().join('+') : E.pers }; return rendre(); } E.yAna = vue.scrollTop; const m = E.mois && String(E.mois).padStart(2, '0'), a = +d.an || E.an, l = actives(), Y = [...new Set(l.map(o => +o.date.slice(0, 4)))].sort().filter(y => !E.annees || E.annees.has(y)).slice(-4), jm = N.memesMois(m ? l.filter(o => o.date.slice(5, 7) === m) : l, Y, aujourdhui()), rest = E.memes && Object.keys(jm).length > 0; E.filtre = { jm: rest && Y.length > 1 ? jm : null, debut: `${a}-${m || '01'}-01`, fin: `${a}-${m || '12'}-31`, axe: E.axe, valeur: d.id, vue: E.vue, pers: persA(), ana: true, titre: `${E.vue === 'personne' ? nomC(E.pers) + ' : ' : E.vue === 'marchand' ? majuscule(E.marA) + ' : ' : ''}${libelleAxe(E.axe, d.id)}, ${m ? MOIS[E.mois - 1].toLowerCase() + ' ' : ''}${a}` }; E.q = ''; E.max = 100; E.onglet = 'operations'; rendre(); },
   fichier: () => choisir('.xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', lireFichier),
   impcompte: d => { E.imp.compte = d.id || null; E.imp.separer.clear(); feuilleImport(); }, separer: d => { const s = E.imp.separer, i = +d.id; s.has(i) ? s.delete(i) : s.add(i); const y = feuille.scrollTop, ouverts = [...feuille.querySelectorAll('details')].map(x => x.open); feuilleImport(); feuille.querySelectorAll('details').forEach((x, k) => { x.open = !!ouverts[k]; }); feuille.scrollTop = y; },
   valider: async () => {
@@ -619,11 +734,11 @@ feuille.addEventListener('click', e => { if (appui && dehors(e) && !retenir()) A
 feuille.addEventListener('input', e => { if (e.target.form) modifiee = true; });
 feuille.addEventListener('keydown', e => {
   if (e.key === 'Escape' && retenir()) e.preventDefault();
-  if (e.key === 'Enter' && e.target.matches('#fop input, #flot input, #fprevu input, #fprop input')) { if (e.target.dataset.voyn) e.target.blur(); e.preventDefault(); } // Entrée n'enregistre pas une fiche à moitié remplie
+  if (e.key === 'Enter' && e.target.matches('#fop input, #flot input, #fprevu input, #fprop input, #frapp input')) { if (e.target.dataset.voyn) e.target.blur(); e.preventDefault(); } // Entrée n'enregistre pas une fiche à moitié remplie
 });
 feuille.addEventListener('cancel', e => { if (modifiee) e.preventDefault(); else if (E.detail || E.jour && $('#fop')) { e.preventDefault(); A.fermer(); } });
 feuille.addEventListener('close', () => { E.detail = E.jour = null; });
-document.addEventListener('input', e => { if (e.target.name === 'v' && e.target.form?.dataset.k === 'marchand') $('#lmarch').innerHTML = listeMarchands(e.target.value); if (e.target.form?.id === 'fprevu') $('#resume').textContent = resumePrevu(lirePrevu(new FormData(e.target.form))); if (e.target.id === 'qlien') { E.lien.q = e.target.value; const f = e.target.form, o = ops.find(x => x.id === E.lien.id); $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) }); } if (e.target.id === 'q') { E.q = e.target.value; E.max = 100; $('#liste').innerHTML = listeOps(); } });
+document.addEventListener('input', e => { if (e.target.name === 'v' && e.target.form?.dataset.k === 'marchand') $('#lmarch').innerHTML = listeMarchands(e.target.value); if (e.target.form?.id === 'fprevu') $('#resume').textContent = resumePrevu(lirePrevu(new FormData(e.target.form))); if (e.target.id === 'qmar') { E.qmar = e.target.value; $('#lmar').innerHTML = listeMar(); } if (e.target.id === 'mnote') { C.mar.b.note = e.target.value; clearTimeout(E.tNote); E.tNote = setTimeout(memoriser, 400); } if (e.target.id === 'qmarA') $('#lmarA').innerHTML = listeMarA(e.target.value); if (e.target.id === 'qverif') $('#lverif').innerHTML = listeChoix(e.target.value); if (e.target.id === 'qrapp') { E.rapp.q = e.target.value; $('#lrapp').innerHTML = corpsRapp(); if (!E.rapp.nomMis) e.target.form.nom.value = majuscule(motRapp()); } if (e.target.name === 'nom' && e.target.form?.id === 'frapp') E.rapp.nomMis = true; if (e.target.id === 'qlien') { E.lien.q = e.target.value; const f = e.target.form, o = ops.find(x => x.id === E.lien.id); $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) }); } if (e.target.id === 'q') { E.q = e.target.value; E.max = 100; $('#liste').innerHTML = listeOps(); } });
 document.addEventListener('change', e => {
   const c = e.target, vk = c.dataset.voy ?? c.dataset.voyn;
   if (c.name === 'k' && c.form?.id === 'fprop') return trier(c.value, { off: !c.checked });
@@ -635,6 +750,8 @@ document.addEventListener('change', e => {
     setTimeout(() => { vk.startsWith('v|') ? rendre(true) : feuillePropositions(feuille.scrollTop); document.querySelector('[data-voyn]')?.focus(); }); return;
   }
   const t = e.target;
+  if (t.id === 'mcat') { C.mar.b.cat = t.value; return memoriser(); }
+  if (t.dataset.rapp) { E.rapp.choix.set(t.dataset.rapp, t.checked); const y = feuille.scrollTop; $('#lrapp').innerHTML = corpsRapp(); feuille.scrollTop = y; return; }
   if (t.id === 'memes') { E.memes = t.checked; rendre(true); }
   else if (t.id === 'an-tout') { if (t.checked) E.annees = null; else E.annees = new Set([Math.max(...actives().map(o => +o.date.slice(0, 4)))]); rendre(true); }
   else if (t.dataset.annee) { const l = [...document.querySelectorAll('[data-annee]:checked')].map(x => +x.dataset.annee); if (l.length) E.annees = new Set(l); rendre(true); }
@@ -664,6 +781,13 @@ const S = {
     const av = G.flatMap(g => g.l), regles = structuredClone(C.regles), y = G.flatMap(g => g.l.map(o => N.modifier(o, { cat: g.cat, sous: g.sous || (g.cat === o.cat ? o.sous : ''), ...(E.tri[g.k]?.pm ? { pour: [...tri(g).pour] } : !o.pour.length && g.pour.length ? { pour: [...g.pour] } : {}), ...avecVoyage(o, tri(g).voyage), aVerifier: false, motif: '' }, t)));
     for (const g of G) if (!g.sur) apprendre(y.find(o => o.id === g.l[0].id), C.regles);
     annulation = { mod: av, sup: [], regles }; await ecrire(y); E.serie = null; E.tri = {}; feuille.close(); rendre(); toast(`${y.length} opérations classées`, [['annuler', 'Annuler', '']]);
+  },
+  frapp: async (f, d) => {
+    const R = E.rapp, l = lignesRapp(), cles = l.filter(x => x.mis).map(x => x.k), q = motRapp(), nom = d.get('nom').trim(), mot = d.has('futur') && q.length >= 3 ? q : '';
+    if (!cles.length) return toast('Coche au moins un nom.'); if (!nom) return toast('Donne un nom à ce commerçant.');
+    annulation = { mod: [], sup: [], groupes: C.groupes, marnom: C.mar?.nom, marA: E.marA }; if (E.marA && (E.marA === R.ancien || cles.includes(E.marA) || E.marA === R.de)) E.marA = nom; if (C.mar && E.onglet === 'verifier') C.mar.nom = nom; C.groupes = N.rapprocherNoms(C.groupes, { ancien: R.ancien, nom, cles, mot, sauf: mot ? l.filter(x => !x.mis).map(x => x.k) : [] });
+    if (E.onglet === 'verifier') { N.definirGroupes(C.groupes); const x = lesGroupes().find(x => x.l.some(o => o.id === R.op)), Q = rang(); if (x) { Q.passes = Q.passes.filter(k => k !== x.k); Q.en = x.k; } E.serie = null; }
+    await ecrire(); feuille.close(); rendre(true); toast(`${nom} : ${cles.length} nom${cles.length > 1 ? 's' : ''} rapproché${cles.length > 1 ? 's' : ''}`, [['annuler', 'Annuler', '']]);
   },
   fchamp: (f, d) => { const v = d.get('v').trim(); if (f.dataset.k === 'date') E.s.date = v === aujourdhui() ? '' : v; else poser(v); feuille.close(); rendre(); },
   flot: async (f, d) => {
@@ -696,7 +820,7 @@ const S = {
   frest: async (f, d) => {
     let x; try { x = await N.dechiffrer(restauration, d.get('mdp')); } catch { return toast('Mot de passe incorrect ou fichier abîmé.'); }
     const vieux = !(x.conf.v >= 5); x.conf = migrerConf(x.conf); x.ops = x.ops.map(o => N.migrer(o, dico())); if (vieux) x.ops = signalerCredits(x.ops);
-    const reel = ops.filter(o => !o.demo), neuf = !reel.length, y = N.fusionner(reel, x.ops), c = neuf ? x.conf : { ...C, regles: { ...x.conf.regles, ...C.regles }, cats: [...C.cats, ...x.conf.cats.filter(k => !cat(k.id))], membres: [...new Set([...C.membres, ...x.conf.membres])], libelles: { ...x.conf.libelles, ...C.libelles }, contextes: [...new Set([...C.contextes, ...x.conf.contextes])], prevus: N.fusionner(C.prevus.filter(p => !p.demo), x.conf.prevus), ecartes: [...new Set([...C.ecartes, ...x.conf.ecartes])], lots: [...C.lots, ...x.conf.lots.filter(l => !C.lots.some(m => m.id === l.id))] };
+    const reel = ops.filter(o => !o.demo), neuf = !reel.length, y = N.fusionner(reel, x.ops), c = neuf ? x.conf : { ...C, regles: { ...x.conf.regles, ...C.regles }, cats: [...C.cats, ...x.conf.cats.filter(k => !cat(k.id))], membres: [...new Set([...C.membres, ...x.conf.membres])], libelles: { ...x.conf.libelles, ...C.libelles }, contextes: [...new Set([...C.contextes, ...x.conf.contextes])], prevus: N.fusionner(C.prevus.filter(p => !p.demo), x.conf.prevus), ecartes: [...new Set([...C.ecartes, ...x.conf.ecartes])], groupes: [...C.groupes, ...x.conf.groupes.filter(g => !C.groupes.some(m => N.sansAccent(m.nom) === N.sansAccent(g.nom)))], lots: [...C.lots, ...x.conf.lots.filter(l => !C.lots.some(m => m.id === l.id))] };
     await ecrire(y, ops.filter(o => o.demo).map(o => o.id), c); C = c; restauration = null; annulation = null; E.an = null; feuille.close(); rendre(); toast(`${x.ops.length} opérations restaurées.`);
   }
 };
