@@ -66,7 +66,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '43, du 26 décembre 2026';
+const VERSION = '44, du 26 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, cpt: '', memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 /** Le message vit dans la fenêtre ouverte : ailleurs, il serait caché derrière elle et ses boutons ne répondraient pas. */
@@ -293,6 +293,8 @@ function groupesPour() {
   return [...g].map(([k, l]) => ({ k, l, t: l.reduce((s, o) => s - o.montant, 0) })).sort((a, b) => b.t - a.t);
 }
 const periodeGroupe = l => { const d = l.map(x => x.date).sort(), f = x => jourFr(x, { day: 'numeric', month: 'short', year: 'numeric' }); return l.length > 1 ? `${l.length} opérations, du ${f(d[0])} au ${f(d.at(-1))}` : jourFr(d[0]); };
+/** Jours d'achat (celui écrit par la banque plutôt que celui du débit), avec le montant de chacun s'il y en a plusieurs. */
+const datesDe = l => { const j = l.map(o => ({ d: N.dateAchat(N.texteBanque(o), o.date), m: -o.montant })).sort((a, b) => b.d.localeCompare(a.d)), f = d => jourFr(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); return l.length === 1 ? f(j[0].d) : j.slice(0, 5).map(x => `${f(x.d)} : ${eur(x.m)}`).join('<br>') + (j.length > 5 ? `<br>et ${j.length - 5} autre${j.length > 6 ? 's' : ''}, depuis le ${f(j.at(-1).d)}` : ''); };
 /** Avancement en opérations, avec le travail du jour : le nombre de questions, lui, bouge peu quand on traite un même commerçant. */
 function progres() {
   const a = N.avancement(ops, aujourdhui()), n = E.file === 'pour' ? a.pour : a.type; if (!a.total) return '';
@@ -940,7 +942,7 @@ const S = {
   flrep: (f, d) => {
     const r = N.lireReponses(d.get('t'), N.aClasser(ops), C.cats); if (!r.oui.length) return toast('Aucune ligne « Nom = Type » reconnue.');
     modifiee = false; E.lrep = r.oui; const cs = [...new Set(r.oui.map(x => x.cat))];
-    ouvrirFeuille(`${titre('Vérifier les propositions')}<form id="flok"><p class="doux">Décoche ce qui est faux. « Pour qui » ne change pas.${r.non.length ? ` ${r.non.length} ligne${r.non.length > 1 ? 's' : ''} non reconnue${r.non.length > 1 ? 's' : ''}.` : ''}</p>${cs.map(c => `<h2>${h(nomCat(c))}</h2>${r.oui.filter(x => x.cat === c).map(x => `<label class="choix-l"><input type="checkbox" name="k" value="${h(x.k)}" checked><span><b>${h(x.nom)}</b><small>${x.l.length} opération${x.l.length > 1 ? 's' : ''}</small></span><b>${eur(x.t)}</b></label>`).join('')}`).join('')}<div class="valide"><button class="plein">Valider les lignes cochées</button></div></form>`);
+    ouvrirFeuille(`${titre('Vérifier les propositions')}<form id="flok"><p class="doux">Décoche ce qui est faux. « Pour qui » ne change pas.${r.non.length ? ` ${r.non.length} ligne${r.non.length > 1 ? 's' : ''} non reconnue${r.non.length > 1 ? 's' : ''}.` : ''}</p>${cs.map(c => `<h2>${h(nomCat(c))}</h2>${r.oui.filter(x => x.cat === c).map(x => `<label class="choix-l"><input type="checkbox" name="k" value="${h(x.k)}" checked><span><b>${h(x.nom)}</b><small>${datesDe(x.l)}</small></span><b>${eur(x.t)}</b></label>`).join('')}`).join('')}<div class="valide"><button class="plein">Valider les lignes cochées</button></div></form>`);
   },
   flok: async (f, d) => {
     const K = new Set(d.getAll('k')), l = E.lrep.filter(x => K.has(x.k)), t = maintenant(), regles = structuredClone(C.regles); if (!l.length) return toast('Aucune ligne cochée.');

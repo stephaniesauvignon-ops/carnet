@@ -875,7 +875,7 @@ export const annulerAmazon = (ops, lot, t) => ops.filter(o => o.amazon?.lot === 
 /** Commerçants sans type d'achat, du plus gros total au plus petit. Ni date ni montant dans le texte copié. */
 export function aClasser(ops) {
   const g = new Map();
-  for (const o of ops) if (!o.supprime && o.aVerifier && o.nature === 'depense' && !['double', 'joint', 'credit', 'paypal'].includes(o.motif) && !estGenerique(o.marchand)) {
+  for (const o of ops) if (!o.supprime && o.aVerifier && o.nature === 'depense' && !['double', 'joint', 'credit', 'paypal', 'benef'].includes(o.motif) && !estGenerique(o.marchand)) {
     const nom = nomLisible(o.marchand), k = sansAccent(nom), x = g.get(k) || g.set(k, { k, nom, l: [], t: 0 }).get(k); x.l.push(o); x.t -= o.montant;
   }
   return [...g.values()].sort((a, b) => b.t - a.t);
