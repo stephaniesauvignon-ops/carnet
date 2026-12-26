@@ -891,10 +891,10 @@ export function aClasser(ops) {
 }
 /** Lit « Nom = Type d'achat », une ligne par commerçant. Un nom ou un type inconnu est ignoré et compté. */
 export function lireReponses(texte, liste, cats) {
-  const L = new Map(liste.map(x => [x.k, x])), K = new Map(cats.flatMap(c => [[sansAccent(c.id), c], [sansAccent(c.nom), c]])), vus = new Set(), oui = [], non = [];
+  const cle = v => sansAccent(String(v).replace(/[*`]/g, '')), L = new Map(liste.map(x => [cle(x.k), x])), K = new Map(cats.flatMap(c => [[sansAccent(c.id), c], [sansAccent(c.nom), c]])), vus = new Set(), oui = [], non = [];
   for (const b of String(texte).split('\n')) {
     const s = b.replace(/[*`]/g, '').replace(/^\s*[-•]\s+/, '').trim(), i = s.lastIndexOf('='); if (i < 1) continue;
-    const x = L.get(sansAccent(s.slice(0, i))), c = K.get(sansAccent(s.slice(i + 1))); if (!x || !c) { if (s.slice(i + 1).trim() !== '?') non.push(s); continue; } if (vus.has(x.k)) continue; vus.add(x.k); oui.push({ ...x, cat: c.id });
+    const x = L.get(cle(s.slice(0, i))), c = K.get(sansAccent(s.slice(i + 1))); if (!x || !c) { if (s.slice(i + 1).trim() !== '?') non.push(s); continue; } if (vus.has(x.k)) continue; vus.add(x.k); oui.push({ ...x, cat: c.id });
   }
   return { oui, non };
 }

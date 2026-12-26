@@ -328,3 +328,8 @@ test('voyages : achats du séjour, sans les prélèvements ni les habitudes', ()
   const l = [o('a', '2026-04-10', 'Bar du Port'), o('b', '2026-04-14', 'Musée', { bruts: [{ donnees: { Descrizione: 'POS effettuato il 11/04/2026 alle ore 10:00 presso Musée' } }] }), o('c', '2026-04-11', 'Amazon'), o('d', '2026-04-11', 'Loyer', { moyen: 'virement' }), o('e', '2026-04-12', 'Epicerie Bleue'), ...[1, 2, 3].map(i => o('h' + i, '2026-02-0' + i, 'Epicerie Bleue')), o('z', '2026-04-13', 'Trop tard')];
   const r = N.achatsVoyage(l, '2026-04-10', '2026-04-12'); a.deepEqual(r.oui.map(x => x.o.id), ['a', 'b']); a.deepEqual(r.peut.map(x => x.o.id).sort(), ['c', 'd', 'e']);
 });
+
+test('réponses collées : un nom avec une étoile est reconnu', () => {
+  const l = [{ k: 'sumup *trop bon', nom: 'SumUp *TROP BON', l: [], t: 1 }], c = [{ id: 'Alimentation', nom: 'Alimentation' }];
+  a.equal(N.lireReponses('SumUp *TROP BON = Alimentation', l, c).oui.length, 1); a.equal(N.lireReponses('**SumUp TROP BON** = Alimentation', l, c).oui.length, 1);
+});
