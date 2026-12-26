@@ -275,3 +275,9 @@ test('réponses perdues', () => {
   const x = op({ marchand: 'Studio Demo', cat: 'Santé' }), y = N.modifier(x, { pour: ['moi'], cat: 'Sport', note: 'n' }, 'T1'), z = N.modifier(y, { pour: [], cat: 'Santé', note: '' }, 'T2');
   a.equal(N.reponsesPerdues([x, y]).length, 0); const r = N.reponsesPerdues([z]); a.deepEqual(r[0].champs, { pour: ['moi'], cat: 'Sport', note: 'n' }); a.equal(N.reponsesPerdues([N.modifier(z, r[0].champs, 'T3')]).length, 0);
 });
+test('frais de recharge : une dépense, la recharge reste un transfert', () => {
+  a.equal(N.devinerNature('Costo Ricarica Carta Prepagata', -100), 'depense'); a.equal(N.devinerNature('Ricarica Carta Prepagata', -5000), 'transfert');
+  const t = (id, marchand, montant, x = {}) => ({ ...op({ date: '2026-01-01', montant, marchand }), id, nature: 'transfert', cat: '', histo: [], ...x });
+  const y = N.corrigerFrais([t('a', 'Costo ricarica carta prepagata', -100), t('b', 'Ricarica Carta Prepagata', -5000), t('c', 'Costo ricarica carta prepagata', -100, { histo: [{ champ: 'nature' }] })], T);
+  a.deepEqual(y.map(o => [o.id, o.nature, o.cat, o.montant]), [['a', 'depense', 'Frais bancaires', -100]]); a.equal(N.corrigerFrais(y, T).length, 0);
+});
