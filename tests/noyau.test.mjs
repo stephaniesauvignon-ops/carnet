@@ -281,3 +281,36 @@ test('frais de recharge : une dépense, la recharge reste un transfert', () => {
   const y = N.corrigerFrais([t('a', 'Costo ricarica carta prepagata', -100), t('b', 'Ricarica Carta Prepagata', -5000), t('c', 'Costo ricarica carta prepagata', -100, { histo: [{ champ: 'nature' }] })], T);
   a.deepEqual(y.map(o => [o.id, o.nature, o.cat, o.montant]), [['a', 'depense', 'Frais bancaires', -100]]); a.equal(N.corrigerFrais(y, T).length, 0);
 });
+
+test('bénéficiaires : attribuer, revenir en arrière, reconnaître un nom', () => {
+  const o = { ...op({ date: '2026-01-01', montant: -5000, marchand: 'Bonifico a favore di Anna Prova' }), id: 'v', moyen: 'virement', nature: 'transfert', cat: '', sous: '', pour: [], bruts: [], empreintes: [], histo: [], aVerifier: false, motif: '' };
+  const b = { id: 'b', nom: 'Compte de Marco', pour: ['enfant1'], cat: 'Argent de poche', nature: 'depense', mots: '' }, y = N.attribuer(o, b, T);
+  a.deepEqual([y.marchand, y.nature, y.cat, y.pour, y.benef, y.montant], ['Compte de Marco', 'depense', 'Argent de poche', ['enfant1'], 'b', -5000]);
+  const z = N.detacher(N.attribuer(y, { ...b, id: 'c', nom: 'Autre' }, T), T); a.deepEqual([z.marchand, z.nature, z.cat, z.pour, z.benef], [o.marchand, 'transfert', '', [], undefined]);
+  a.equal(N.attribuer({ ...o, nature: 'depense', cat: 'Cadeaux' }, b, T).cat, 'Cadeaux'); a.equal(N.reconnaitre(o, [b]), null); a.equal(N.reconnaitre(o, [{ ...b, mots: 'Prova Anna' }]).id, 'b');
+  a.equal(N.reconnaitre({ ...o, nature: 'contribution' }, [{ ...b, mots: 'Prova Anna' }]), null); a.equal(N.reconnaitre(o, [{ ...b, mots: 'anna' }, { ...b, id: 'd', mots: 'anna prova' }]).id, 'd'); a.equal(N.reconnaitre(o, [{ ...b, mots: 'anna', depuis: '2026-02-01' }]), null); a.equal(N.peutEtreJoint({ ...o, marchand: 'Anna Prova Pagamento Spese Comuni' }, 'Bruno'), true); a.equal(N.peutEtreJoint({ ...o, marchand: 'ANNA PROVA, ROSSI BRU' }, 'Bruno'), true); a.equal(N.peutEtreJoint(o, 'Bruno'), false);
+});
+
+test('bénéficiaires : un nouveau virement au même nom est demandé', () => {
+  const o = (id, marchand, x = {}) => ({ ...op({ date: '2026-01-01', montant: -5000, marchand }), id, moyen: 'virement', nature: 'transfert', bruts: [], ...x }), v = o('a', 'Compte de Marco', { benef: 'b', avantBenef: { marchand: 'Anna Prova ottobre' } });
+  a.equal(N.aDemander(o('c', 'Bonifico a favore di Prova Anna'), [v]), true); a.equal(N.aDemander(o('d', 'Bonifico a favore di Luca Prova'), [v]), false); a.equal(N.aDemander(o('e', 'Anna Prova', { nature: 'contribution' }), [v]), false); a.equal(N.aDemander(o('f', 'Anna Prova'), []), false);
+});
+
+test('bénéficiaires : reconnus par le nom et le motif, pas par un prénom cité ailleurs', () => {
+  const o = m => ({ ...op({ date: '2026-01-01', montant: -5000, marchand: m }), id: 'x', moyen: 'virement', nature: 'depense', bruts: [] }), B = [{ id: 'm', mots: 'anna prova marco' }, { id: 'l', mots: 'Luca Prova' }], r = m => N.reconnaitre(o(m), B)?.id;
+  a.equal(r('Bonifico Da Voi Disposto A Favore Di PROVA ANNA Marco paghetta'), 'm'); a.equal(r('Bonifico a favore di Anna Prova'), undefined);
+  a.equal(r('Bonifico a favore di Luca Prova'), 'l'); a.equal(r('Bonifico a favore di Fondazione Scuola retta Luca Prova'), undefined);
+});
+
+test('bénéficiaires : recharge d\'une Postepay et plusieurs noms', () => {
+  const o = (m, x = {}) => ({ ...op({ date: '2026-01-01', montant: -5200, marchand: m }), id: 'x', nature: 'transfert', bruts: [], ...x }), B = [{ id: 'm', nom: 'Marco', mots: 'anna prova, ricarica postepay', nature: 'depense', cat: 'Argent de poche' }];
+  a.equal(N.reconnaitre(o('RICARICA POSTEPAY DA APP'), B)?.id, 'm'); a.equal(N.reconnaitre(o('Bonifico a favore di Prova Anna'), B)?.id, 'm'); a.equal(N.reconnaitre(o('Ricarica Carta Prepagata'), B), null); a.equal(N.estVirement(o('Ricarica Carta Prepagata')), false);
+  a.equal(N.estVirement(N.attribuer(o('RICARICA POSTEPAY'), B[0], T)), true);
+});
+
+test('bénéficiaires : deux comptes au même nom, départagés par le motif', () => {
+  const o = (m, x = {}) => ({ ...op({ date: '2026-01-01', montant: -5000, marchand: m }), id: 'x', moyen: 'virement', nature: 'depense', bruts: [], ...x }), B = [{ id: 'm', mots: 'anna prova marco, ricarica postepay' }, { id: 'r', mots: 'anna prova revolut, revolut' }], r = (m, x) => N.reconnaitre(o(m, x), B)?.id;
+  a.equal(r('Bonifico a favore di Anna Prova Marco'), 'm'); a.equal(r('Bonifico a favore di PROVA ANNA ricarica Revolut'), 'r'); a.equal(r('Bonifico a favore di Anna Prova'), undefined);
+  a.equal(r('Revolut**1234* Dublin', { moyen: 'cb' }), 'r'); a.equal(r('Bonifico a favore di Luca Prova Revolut'), undefined);
+  a.equal(N.aDemander(o('Bonifico a favore di Anna Prova'), [{ ...o('Marco'), benef: 'm', avantBenef: { marchand: 'Anna Prova' } }]), true);
+});

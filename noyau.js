@@ -240,6 +240,29 @@ export function ventiler(ops, axe, v) {
   }
   return t;
 }
+const RECHARGE_AUTRE = /ricarica postepay|^\W*revolut\b/i;
+/** Virement envoyé à quelqu'un (ni versement au compte joint, ni recharge) : on peut dire vers quel bénéficiaire. */
+export const estVirement = o => !o.supprime && o.montant < 0 && ['depense', 'transfert'].includes(o.nature) && o.motif !== 'paypal' && (RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand) || !!o.benef || o.moyen === 'virement' || /bonifico|virement/i.test(o.marchand + ' ' + texteBanque(o))) && (!estRecharge(o) || /a favore di/i.test(o.marchand + ' ' + texteBanque(o)) || RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand)); // recharger la Postepay d'un autre, c'est lui envoyer de l'argent
+/** Le bénéficiaire remplace le nom de la banque. Ce que tu avais déjà répondu est gardé ; l'état d'avant l'est aussi, pour pouvoir revenir en arrière. */
+export function attribuer(o, b, maj) {
+  const dep = b.nature !== 'transfert', cat = !dep ? '' : (o.aVerifier ? b.cat || o.cat : o.cat || b.cat) || '';
+  const avantBenef = o.avantBenef || Object.fromEntries(['marchand', 'nature', 'cat', 'sous', 'pour', 'aVerifier', 'motif'].map(k => [k, o[k]]));
+  return { ...modifier(o, { marchand: b.nom, nature: dep ? 'depense' : 'transfert', cat, sous: cat === o.cat ? o.sous || '' : '', pour: o.pour?.length ? o.pour : [...(b.pour || [])], aVerifier: dep && !cat, motif: '' }, maj), benef: b.id, avantBenef };
+}
+export function detacher(o, maj) { const { benef, avantBenef, ...x } = o; return avantBenef ? modifier(x, avantBenef, maj) : x; }
+/** Le nom ressemble à celui de virements déjà attribués, sans dire à qui (plusieurs comptes au même nom) : à demander. */
+export function aDemander(o, ops) {
+  if (o.benef || !estVirement(o)) return false; const vide = new Set(['bonifico', 'favore', 'disposto', 'virement', 'istantaneo', 'pagamento']), W = x => [...new Set(sansAccent(x).match(/[a-z]{4,}/g) || [])].filter(w => !vide.has(w)), m = W(o.marchand);
+  return ops.some(x => x.benef && x.avantBenef && W(x.avantBenef.marchand).filter(w => m.includes(w)).length >= 2);
+}
+/** Le motif ou un second titulaire fait penser au compte joint : ne jamais l'attribuer sans demander. */
+export const peutEtreJoint = (o, conjoint) => { const T = sansAccent(o.marchand + ' ' + texteBanque(o)), c = sansAccent(conjoint).slice(0, 3); return /spese co|\bmutuo|\bcomun[ei]\b|\baggiunta/.test(T) || (c.length === 3 && T.split(/[^a-z]+/).some(w => w.startsWith(c))); };
+/** Bénéficiaire reconnu dans le texte de la banque : tous les mots y sont, et le virement est adressé à l'un d'eux (un prénom cité dans le motif d'une facture ne suffit pas). */
+export function reconnaitre(o, benefs) {
+  if (o.benef || !estVirement(o)) return null; const brut = sansAccent(o.marchand + ' ' + texteBanque(o)).replace(/[^a-z0-9]+/g, ' '), T = ` ${brut} `, dest = (brut.match(/favore di (\w+)/) || brut.match(/^\s*(\w+)/) || [])[1];
+const C = benefs.filter(b => !b.depuis || o.date >= b.depuis).flatMap(b => sansAccent(b.mots).split(/[,;]/).map(x => ({ b, m: x.split(/[^a-z0-9]+/).filter(Boolean) }))).filter(({ m }) => m.join('').length >= 4 && m.includes(dest) && m.every(w => T.includes(` ${w} `))).sort((x, y) => y.m.length - x.m.length);
+  const top = C.filter(x => x.m.length === C[0].m.length); return C.length && top.every(x => x.b.id === top[0].b.id) ? top[0].b : null; // le plus précis gagne ; à égalité, on demande
+}
 /** Texte écrit par la banque, causale comprise, sans les longs numéros. Le relevé passe avant le classeur ; PayPal est ignoré. */
 export function texteBanque(o) {
   const paypal = new Set((o.empreintes || []).filter(e => e.cle.startsWith('paypal|')).map(e => e.lot)), B = (o.bruts || []).filter(b => !paypal.has(b.lot) || releve(o) === 'paypal').map(b => b.donnees || {});
@@ -561,7 +584,7 @@ export function corrigerCarburant(ops, regles, maj) {
     const s = suggerer(o.marchand, H); return modifier(o, { type: '', cat: s?.cat || '', sous: s?.sous || '', ...(!o.pour.length && s?.pour?.length ? { pour: [...s.pour] } : {}), aVerifier: !s?.sur, motif: '' }, maj);
   });
 }
-export const MOTIFS = { carburant: 'Classé « Carburant » mais le nom ne ressemble pas à une station', joint: 'Sans doute un versement au compte joint',
+export const MOTIFS = { benef: 'Virement à un nom que plusieurs comptes partagent', carburant: 'Classé « Carburant » mais le nom ne ressemble pas à une station', joint: 'Sans doute un versement au compte joint',
   paypal: 'Sans doute ton propre argent versé sur PayPal, pas un revenu', double: 'Ligne identique à une autre du même jour',
   separer: 'Vêtements ou beauté ? Les deux sont maintenant séparés', enfant: 'Pour quel enfant ?', credit: 'De l\'argent arrivé sur le compte joint : de qui vient-il ?', suggestion: 'Catégorie proposée, à confirmer', doublon: 'Ressemble à une opération déjà présente' };
 
