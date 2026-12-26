@@ -240,9 +240,19 @@ export function ventiler(ops, axe, v) {
   }
   return t;
 }
+/** Factures prélevées ou bulletins : même moyen de paiement qu'un virement, mais pas de l'argent envoyé à quelqu'un. */
+const PRELEVEMENT = /addebito|\bsdd\b|pagamento adue|\bmandato\b|domiciliazion|bollettin|\bmav\b|\brav\b|\bf24\b|pagopa|cbill|\bcanone\b|commission|imposta di bollo/i;
 const RECHARGE_AUTRE = /ricarica postepay|^\W*revolut\b/i;
 /** Virement envoyé à quelqu'un (ni versement au compte joint, ni recharge) : on peut dire vers quel bénéficiaire. */
-export const estVirement = o => !o.supprime && o.montant < 0 && ['depense', 'transfert'].includes(o.nature) && o.motif !== 'paypal' && (RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand) || !!o.benef || o.moyen === 'virement' || /bonifico|virement/i.test(o.marchand + ' ' + texteBanque(o))) && (!estRecharge(o) || /a favore di/i.test(o.marchand + ' ' + texteBanque(o)) || RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand)); // recharger la Postepay d'un autre, c'est lui envoyer de l'argent
+export const estVirement = o => !o.supprime && o.montant < 0 && ['depense', 'transfert'].includes(o.nature) && o.motif !== 'paypal' && (RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand) || !!o.benef || (o.moyen === 'virement' && !PRELEVEMENT.test(o.marchand + ' ' + texteBanque(o))) || /bonifico|virement/i.test(o.marchand + ' ' + texteBanque(o))) && (!estRecharge(o) || /a favore di/i.test(o.marchand + ' ' + texteBanque(o)) || RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand)); // recharger la Postepay d'un autre, c'est lui envoyer de l'argent
+/** Mon propre nom, tel que la banque l'écrit : les mots qui reviennent dans mes versements au compte joint. */
+export function motsMoi(ops) {
+  const vide = new Set(['bonifico', 'favore', 'disposto', 'pagamento', 'spese', 'comuni', 'notprovide', 'versement', 'compte', 'joint', 'ordine', 'permanente']), nb = new Map();
+  for (const o of ops) if (!o.supprime && o.nature === 'contribution' && o.compte === 'perso') for (const m of new Set(sansAccent(o.marchand).match(/[a-z]{4,}/g) || [])) if (!vide.has(m)) nb.set(m, (nb.get(m) || 0) + 1);
+  const max = Math.max(0, ...nb.values()); return [...nb].filter(([, v]) => v >= max * .6).map(([m]) => m);
+}
+/** Virement à mon propre nom, ou recharge de la carte d'un autre : ce qui a besoin d'un bénéficiaire. */
+export const aMonNom = (o, moi) => { const m = o.avantBenef?.marchand || o.marchand, T = new Set(sansAccent(m).match(/[a-z]{4,}/g) || []); return RECHARGE_AUTRE.test(m) || (moi.length > 1 && moi.filter(w => T.has(w)).length >= 2); };
 /** Le bénéficiaire remplace le nom de la banque. Ce que tu avais déjà répondu est gardé ; l'état d'avant l'est aussi, pour pouvoir revenir en arrière. */
 export function attribuer(o, b, maj) {
   const dep = b.nature !== 'transfert', cat = !dep ? '' : (o.aVerifier ? b.cat || o.cat : o.cat || b.cat) || '';

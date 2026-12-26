@@ -314,3 +314,11 @@ test('bénéficiaires : deux comptes au même nom, départagés par le motif', (
   a.equal(r('Revolut**1234* Dublin', { moyen: 'cb' }), 'r'); a.equal(r('Bonifico a favore di Luca Prova Revolut'), undefined);
   a.equal(N.aDemander(o('Bonifico a favore di Anna Prova'), [{ ...o('Marco'), benef: 'm', avantBenef: { marchand: 'Anna Prova' } }]), true);
 });
+
+test('bénéficiaires : les prélèvements ne sont pas des virements, et mon nom est reconnu', () => {
+  const o = (m, x = {}) => ({ ...op({ date: '2026-01-01', montant: -5000, marchand: m }), id: 'x', moyen: 'virement', nature: 'depense', bruts: [], ...x }), v = m => N.estVirement(o(m));
+  for (const m of ['PAGAMENTO ADUE · NOME: TELEFONO SPA MANDATO: 1', 'addebito diretto sdd - sdd core: 3t2 energia s.p.a.', 'Pagamento F24', 'Bollettino postale']) a.equal(v(m), false, m);
+  for (const m of ['Bonifico Da Voi Disposto A Favore Di Anna Prova', 'Anna Prova', 'CONTRATTO RATA NR 12 Bonifico a favore di Anna Prova']) a.equal(v(m), true, m);
+  const moi = N.motsMoi([o('ANNA PROVA, ROSSI BRU', { nature: 'contribution' }), o('PROVA ANNA', { nature: 'contribution' })]); a.deepEqual(moi.sort(), ['anna', 'prova']);
+  a.equal(N.aMonNom(o('Prova Anna paghetta'), moi), true); a.equal(N.aMonNom(o('Scuola Prova'), moi), false); a.equal(N.aMonNom(o('RICARICA POSTEPAY'), moi), true);
+});
