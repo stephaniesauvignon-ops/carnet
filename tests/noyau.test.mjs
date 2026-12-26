@@ -322,3 +322,9 @@ test('bénéficiaires : les prélèvements ne sont pas des virements, et mon nom
   const moi = N.motsMoi([o('ANNA PROVA, ROSSI BRU', { nature: 'contribution' }), o('PROVA ANNA', { nature: 'contribution' })]); a.deepEqual(moi.sort(), ['anna', 'prova']);
   a.equal(N.aMonNom(o('Prova Anna paghetta'), moi), true); a.equal(N.aMonNom(o('Scuola Prova'), moi), false); a.equal(N.aMonNom(o('RICARICA POSTEPAY'), moi), true);
 });
+
+test('voyages : achats du séjour, sans les prélèvements ni les habitudes', () => {
+  const o = (id, date, marchand, x = {}) => ({ ...op({ date, montant: -500, marchand }), id, moyen: 'cb', nature: 'depense', cat: '', voyage: '', bruts: [], empreintes: [], ...x });
+  const l = [o('a', '2026-04-10', 'Bar du Port'), o('b', '2026-04-14', 'Musée', { bruts: [{ donnees: { Descrizione: 'POS effettuato il 11/04/2026 alle ore 10:00 presso Musée' } }] }), o('c', '2026-04-11', 'Amazon'), o('d', '2026-04-11', 'Loyer', { moyen: 'virement' }), o('e', '2026-04-12', 'Epicerie Bleue'), ...[1, 2, 3].map(i => o('h' + i, '2026-02-0' + i, 'Epicerie Bleue')), o('z', '2026-04-13', 'Trop tard')];
+  const r = N.achatsVoyage(l, '2026-04-10', '2026-04-12'); a.deepEqual(r.oui.map(x => x.o.id), ['a', 'b']); a.deepEqual(r.peut.map(x => x.o.id).sort(), ['c', 'd', 'e']);
+});

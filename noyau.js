@@ -243,6 +243,15 @@ export function ventiler(ops, axe, v) {
 /** Factures prélevées ou bulletins : même moyen de paiement qu'un virement, mais pas de l'argent envoyé à quelqu'un. */
 const PRELEVEMENT = /addebito|\bsdd\b|pagamento adue|\bmandato\b|domiciliazion|bollettin|\bmav\b|\brav\b|\bf24\b|pagopa|cbill|\bcanone\b|commission|imposta di bollo/i;
 const RECHARGE_AUTRE = /ricarica postepay|^\W*revolut\b/i;
+/** Achats faits pendant un voyage. « oui » : à cocher d'office ; « peut » : prélèvements, achats en ligne, commerçants habituels du reste de l'année. */
+const EN_LIGNE = /amazon|amzn|kindle|google|netflix|spotify|paypal|apple\.com|openai|claude|vinted|on ?line|\bwww|https?:/i;
+export function achatsVoyage(ops, de, a) {
+  const L = ops.filter(o => !o.supprime && (o.nature === 'depense' || o.nature === 'remboursement')).map(o => ({ o, d: dateAchat(texteBanque(o), o.date) })), ici = x => x.d >= de && x.d <= a, nb = new Map();
+  for (const x of L) if (!ici(x) && !x.o.voyage) { const k = cleMarchand(x.o.marchand); nb.set(k, (nb.get(k) || 0) + 1); }
+  const oui = [], peut = [];
+  for (const x of L.filter(ici).sort((x, y) => x.d.localeCompare(y.d))) { const o = x.o, T = o.marchand + ' ' + texteBanque(o); (o.nature !== 'depense' || o.moyen === 'virement' || o.prevu || o.cat === 'Abonnements numériques' || PRELEVEMENT.test(T) || EN_LIGNE.test(T) || (nb.get(cleMarchand(o.marchand)) || 0) >= 3 ? peut : oui).push(x); }
+  return { oui, peut };
+}
 /** Virement envoyé à quelqu'un (ni versement au compte joint, ni recharge) : on peut dire vers quel bénéficiaire. */
 export const estVirement = o => !o.supprime && o.montant < 0 && ['depense', 'transfert'].includes(o.nature) && o.motif !== 'paypal' && (RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand) || !!o.benef || (o.moyen === 'virement' && !PRELEVEMENT.test(o.marchand + ' ' + texteBanque(o))) || /bonifico|virement/i.test(o.marchand + ' ' + texteBanque(o))) && (!estRecharge(o) || /a favore di/i.test(o.marchand + ' ' + texteBanque(o)) || RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand)); // recharger la Postepay d'un autre, c'est lui envoyer de l'argent
 /** Mon propre nom, tel que la banque l'écrit : les mots qui reviennent dans mes versements au compte joint. */

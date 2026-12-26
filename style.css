@@ -71,5 +71,8 @@ dialog .periode{color:inherit;padding:0}
 .top.pale{opacity:.5}
 .erreur{color:var(--alerte,#b3261e);font-weight:600}.erreur:empty{display:none}
 .nu{all:unset;cursor:pointer;display:block;min-height:44px}.nu:focus-visible{outline:2px solid var(--accent)}.nu small{display:block}
-dialog .gauche{justify-content:flex-start}dialog #lvir .valide{bottom:calc(-20px - env(safe-area-inset-bottom));margin-bottom:-20px;padding-bottom:16px}
+dialog .gauche{justify-content:flex-start}dialog #lvoy .valide,dialog #lvir .valide{bottom:calc(-20px - env(safe-area-inset-bottom));margin-bottom:-20px;padding-bottom:16px}
 .tri{padding:12px 0;border-bottom:1px solid var(--trait)}.tri p{display:flex;justify-content:space-between;margin:0}.tri small{display:block;margin:2px 0 8px}.tri.fait small,.tri.fait p{opacity:.6}
+#lvoy h3{margin:14px 0 2px;font-size:14px;color:var(--ink)}#lvoy h3:first-letter{text-transform:uppercase}
+.choix-l>.nu{flex:1;min-width:0}.voyd{padding:4px 12px 14px;margin-bottom:4px;background:var(--pale);border:1px solid var(--trait);border-radius:12px}
+dialog #toast{top:calc(8px + env(safe-area-inset-top));bottom:auto}
