@@ -333,3 +333,13 @@ test('réponses collées : un nom avec une étoile est reconnu', () => {
   const l = [{ k: 'sumup *trop bon', nom: 'SumUp *TROP BON', l: [], t: 1 }], c = [{ id: 'Alimentation', nom: 'Alimentation' }];
   a.equal(N.lireReponses('SumUp *TROP BON = Alimentation', l, c).oui.length, 1); a.equal(N.lireReponses('**SumUp TROP BON** = Alimentation', l, c).oui.length, 1);
 });
+
+test('réservations PayPal : retirées, le vrai paiement garde les réponses', () => {
+  const o = (id, date, m, txt, x = {}) => ({ ...op({ date, montant: m, marchand: 'Bottega' }), id, moyen: 'paypal', releve: 'paypal', nature: 'depense', cat: '', pour: [], aVerifier: true, motif: '', empreintes: [], bruts: [{ donnees: { 'ID historique': id, 'Détail original': 'Bottega | ' + txt } }], ...x });
+  const A = 'Autorizzazione generica | In sospeso |', V = 'Pagamento preautorizzato utenza | Completata |';
+  const l = [o('a', '2025-03-01', -15000, A, { cat: 'Alimentation', pour: ['moi'], aVerifier: false }), o('b', '2025-03-04', -15000, A.replace('In sospeso', 'Completata')), o('v', '2025-03-04', -12000, V, { motif: 'double' }), o('seule', '2025-06-01', -5000, A),
+    o('t1', '2025-09-01', -1000, V, { supprime: true, cat: 'Loisirs' }), o('t2', '2025-09-01', -1000, V, { cat: 'Loisirs' }), o('t3', '2025-09-01', -1000, A, { cat: 'Loisirs' }), { ...o('r', '2025-03-10', 3000, 'x'), nature: 'remboursement', lies: ['a'] }];
+  const m = new Map(l.map(x => [x.id, x])); for (const x of N.retirerReservations(l, '2026')) m.set(x.id, x);
+  a.deepEqual([...m.values()].filter(x => !x.supprime).map(x => x.id).sort(), ['r', 'seule', 't1', 't2', 'v']);
+  a.equal(m.get('v').cat, 'Alimentation'); a.deepEqual(m.get('v').pour, ['moi']); a.equal(m.get('v').aVerifier, false); a.deepEqual(m.get('r').lies, ['v']); a.equal(N.reservationsPaypal([...m.values()]).length, 0);
+});

@@ -290,6 +290,33 @@ export function texteBanque(o) {
   const l = banque ? Object.entries(banque).filter(([k, v]) => typeof v === 'string' && !/stato|valuta|divisa|^dat/i.test(k) && /[a-z]{3}/i.test(v)).map(x => net(x[1])) : hist ? [hist['Détail original'] || hist['Libellé']].map(v => net(String(v || ''))) : [];
   return l.filter((v, i) => v && !l.some((w, j) => j !== i && w.toLowerCase().includes(v.toLowerCase()) && (w.length > v.length || j < i))).join(' · ');
 }
+/** Réservations PayPal (« Autorizzazione ») comptées à côté du vrai paiement : [{nom,date,vrais,fausses}]. Sans vrai paiement trouvé, rien n'est proposé. */
+export function reservationsPaypal(ops) {
+  const debut = o => sansAccent(texteBanque(o).split(/[|·]/)[0]).trim(), J = o => Date.parse(o.date) / 864e5, auto = o => /\bautorizzazione generica\b/i.test(texteBanque(o));
+  const P = ops.filter(o => releve(o) === 'paypal' && o.nature === 'depense' && !o.demo), vrais = P.filter(o => /pagamento/i.test(texteBanque(o)) && !auto(o)), G = new Map();
+  for (const o of P) if (!o.supprime && auto(o)) {
+    const v = vrais.filter(x => debut(x) === debut(o) && Math.abs(J(x) - J(o)) <= 10 && x.montant / o.montant > .5 && x.montant / o.montant < 1.3).sort((a, b) => Math.abs(J(a) - J(o)) - Math.abs(J(b) - J(o)))[0]; if (!v) continue;
+    const k = debut(v) + '|' + v.date, g = G.get(k) || { nom: v.marchand, date: v.date, vrais: vrais.filter(x => debut(x) === debut(v) && x.date === v.date), fausses: [] }; g.fausses.push(o); G.set(k, g);
+  }
+  return [...G.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+/** Retire les réservations et garde les vrais paiements, avec ce qui avait été répondu sur les lignes retirées. */
+export function retirerReservations(ops, maj) {
+  const r = [], vers = new Map();
+  for (const g of reservationsPaypal(ops)) {
+    const d = [...g.fausses].sort((a, b) => (b.pour.length + !b.aVerifier) - (a.pour.length + !a.aVerifier))[0];
+    for (const v of g.vrais) {
+      const ch = {}; if (v.supprime) ch.supprime = false; if (!v.pour.length && d.pour.length) ch.pour = [...d.pour];
+      for (const c of ['cat', 'sous', 'voyage', 'note', 'contexte']) if (!v[c] && d[c]) ch[c] = d[c];
+      if (v.motif === 'double') Object.assign(ch, { motif: '', aVerifier: !(ch.cat || v.cat) });
+      if (Object.keys(ch).length) r.push(modifier(v, ch, maj));
+    }
+    for (const f of g.fausses) { vers.set(f.id, g.vrais[0].id); r.push(modifier(f, { supprime: true }, maj)); }
+  }
+  const fait = new Set(r.map(o => o.id));
+  for (const o of ops) if (!fait.has(o.id) && o.lies?.some(i => vers.has(i))) r.push(modifier(o, { lies: [...new Set(o.lies.map(i => vers.get(i) || i))] }, maj));
+  return r;
+}
 /** Recherche dans la liste. */
 export function chercher(ops, texte) {
   const q = sansAccent(texte).trim(), nombre = /^[-+]?\d[\d.\s]*([.,]\d{0,2})?\s*€?$/.test(q); if (!q) return ops;
