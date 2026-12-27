@@ -343,3 +343,8 @@ test('réservations PayPal : retirées, le vrai paiement garde les réponses', (
   a.deepEqual([...m.values()].filter(x => !x.supprime).map(x => x.id).sort(), ['r', 'seule', 't1', 't2', 'v']);
   a.equal(m.get('v').cat, 'Alimentation'); a.deepEqual(m.get('v').pour, ['moi']); a.equal(m.get('v').aVerifier, false); a.deepEqual(m.get('r').lies, ['v']); a.equal(N.reservationsPaypal([...m.values()]).length, 0);
 });
+
+test('PayPal « Altro » sans nom : argent interne, sauf si un nom est connu', () => {
+  const o = (id, m, txt, x = {}) => ({ ...op({ date: '2025-02-01', montant: m, marchand: 'Altro' }), id, releve: 'paypal', moyen: 'paypal', nature: m < 0 ? 'depense' : 'revenu', empreintes: [], bruts: [{ donnees: { 'ID historique': id, 'Libellé': txt } }], ...x });
+  a.deepEqual(N.internesPaypal([o('a', -10, '| Altro | Completata |'), o('b', 10, '| Altro | Completata |'), o('c', -10, 'Bottega | Altro | Completata |'), o('d', -10, '| Altro | Completata |', { nature: 'transfert' }), o('e', -10, '| Altro | Completata |', { releve: 'perso' }), o('f', -10, '| Altro | Completata |', { marchand: 'Libreria' })]).map(x => x.id), ['a', 'b']);
+});

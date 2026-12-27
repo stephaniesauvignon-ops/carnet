@@ -300,6 +300,8 @@ export function reservationsPaypal(ops) {
   }
   return [...G.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
+/** Lignes PayPal « Altro » sans aucun nom : argent mis de côté ou repris à l'intérieur de PayPal, ni dépense ni revenu. */
+export const internesPaypal = ops => ops.filter(o => !o.supprime && !o.demo && releve(o) === 'paypal' && ['depense', 'revenu', 'remboursement'].includes(o.nature) && !o.lies?.length && /^altro$/i.test((o.marchand || '').trim()) && /^[\s|·]*altro[\s|·]*(completata[\s|·]*)?$/i.test(texteBanque(o)));
 /** Retire les réservations et garde les vrais paiements, avec ce qui avait été répondu sur les lignes retirées. */
 export function retirerReservations(ops, maj) {
   const r = [], vers = new Map();
