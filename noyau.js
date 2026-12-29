@@ -222,7 +222,7 @@ export function flux(ops, conjoint = '') {
   for (const o of ops) if (!o.supprime && o.compte === 'perso') {
     if (c && o.montant > 0 && ['revenu', 'transfert'].includes(o.nature) && sansAccent(o.marchand).split(/[^a-z]+/).includes(c)) f.recu += o.montant;
     else if (o.nature === 'revenu') { if (o.motif === 'paypal') continue; f.entrees += o.montant; if (o.aVerifier) f.aVerifier++; const k = nomCommercant(o.marchand); f.sources.set(k, (f.sources.get(k) || 0) + o.montant); }
-    else if (o.nature === 'depense' || o.nature === 'remboursement') { f.depenses -= o.montant; if (o.moyen === 'especes') liquide -= o.montant; }
+    else if (o.nature === 'depense' || o.nature === 'remboursement') { f.depenses -= o.montant; if (o.moyen === 'especes' && o.nature === 'depense') liquide -= o.montant; }
     else if (o.nature === 'contribution') f.verse -= o.montant;
     else if (o.nature === 'retrait') retire -= o.montant;
   }
@@ -644,6 +644,8 @@ export function lier(r, deps, maj) {
   const d = [...deps].sort((a, b) => a.montant - b.montant)[0]; if (!d) return modifier(r, { lies: [] }, maj);
   return modifier(r, { nature: 'remboursement', montant: Math.abs(r.montant), lies: deps.map(x => x.id), cat: d.cat, sous: d.sous || '', pour: [...d.pour], voyage: d.voyage || '', contexte: d.contexte || '', aVerifier: false, motif: '' }, maj);
 }
+/** Remboursement reçu en liquide, créé depuis la fiche de la dépense : même compte, déjà relié. */
+export const rembourserEspeces = (dep, montant, date, qui, id, maj) => ({ ...lier({ id, date, montant, nature: 'remboursement', compte: dep.compte, moyen: 'especes', marchand: qui || 'Remboursement en espèces', cat: '', sous: '', type: '', pour: [], contexte: '', voyage: '', note: '', aVerifier: false, motif: '', empreintes: [], bruts: [], histo: [], cree: maj, maj }, [dep], maj), histo: [] });
 /** Opérations en attente que l'application sait déjà classer : « connu » (commerçant déjà classé par toi) ou « idée » (d'après le nom). */
 export function propositions(ops, regles) {
   const H = { ...habitudes(ops), ...reglesAJour(regles) }, g = new Map();

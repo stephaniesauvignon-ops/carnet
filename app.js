@@ -66,7 +66,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '54, du 29 décembre 2026';
+const VERSION = '55, du 29 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, cpt: '', memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 /** Le message vit dans la fenêtre ouverte : ailleurs, il serait caché derrière elle et ses boutons ne répondraient pas. */
@@ -639,7 +639,7 @@ function blocLien(o, nature) {
   const sens = nature === 'remboursement' ? 'dep' : nature === 'depense' && o.compte !== 'partenaire' ? 'remb' : null; if (!sens) { E.lien = null; return ''; }
   if (E.lien?.id !== o.id || E.lien.sens !== sens) E.lien = { id: o.id, sens, q: '', ids: new Set((sens === 'dep' ? o.lies || [] : liensDe(o.id).map(x => x.id)).filter(i => ops.some(x => x.id === i && !x.supprime))) };
   const base = nature === 'remboursement' ? { ...o, montant: Math.abs(o.montant) } : o;
-  return `<details class="lien-bloc"${sens === 'dep' || E.lien.ids.size ? ' open' : ''}><summary>${sens === 'dep' ? 'Quelle dépense est remboursée ?' : `Quelqu'un l'a remboursée ?${E.lien.ids.size ? ` (${E.lien.ids.size})` : ''}`}</summary><p class="doux">${sens === 'dep' ? "Coche-la : le type d'achat, les personnes et le voyage sont repris. Plusieurs choix possibles." : "Coche l'argent reçu : il deviendra un remboursement de cette dépense."}</p><input id="qlien" type="search" placeholder="Chercher un nom ou un montant" aria-label="Chercher" value="${h(E.lien.q)}"><div id="llien">${listeLien(base)}</div></details>`;
+  return `<details class="lien-bloc"${sens === 'dep' || E.lien.ids.size ? ' open' : ''}><summary>${sens === 'dep' ? 'Quelle dépense est remboursée ?' : `Quelqu'un l'a remboursée ?${E.lien.ids.size ? ` (${E.lien.ids.size})` : ''}`}</summary><p class="doux">${sens === 'dep' ? "Coche-la : le type d'achat, les personnes et le voyage sont repris. Plusieurs choix possibles." : "Argent reçu sur un compte : coche-le ici. Espèces : note-les juste en dessous."}</p><input id="qlien" type="search" placeholder="Chercher un nom ou un montant" aria-label="Chercher" value="${h(E.lien.q)}"><div id="llien">${listeLien(base)}</div>${sens === 'remb' ? `<div class="liquide"><p class="question">On t'a rendu des espèces ?</p><div class="duo"><label>Montant reçu (€)<input id="rmont" inputmode="decimal" autocomplete="off" placeholder="Ex. 20"></label><label>Le<input id="rdate" type="date" value="${o.date}"></label></div><label>Qui te les a données ? (facultatif)<input id="rqui" maxlength="60" autocomplete="off" placeholder="Ex. un prénom"></label><p class="doux" id="rreste">Puis touche « Enregistrer » en bas : le remboursement est créé tout seul.</p></div>` : ''}</details>`;
 }
 function listeLien(o) {
   const { sens, ids, q } = E.lien, mis = ops.filter(x => ids.has(x.id)), C0 = N.candidats(ops, o, sens), ind = new Map(C0.map(c => [c.o.id, c.indice]));
@@ -1018,6 +1018,7 @@ document.addEventListener('change', e => {
     if (d) { f.cat.value = d.cat; f.sous.value = d.sous || ''; f.voyage.value = d.voyage || ''; if (d.contexte) f.contexte.value = d.contexte; f.querySelectorAll('[name=pour]').forEach(c => { c.checked = d.pour.includes(c.value); }); }
     $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) });
   }
+  else if (t.id === 'rmont') { const K = E.lien, M = Math.abs(N.lireMontant(t.form.montant.value) || 0) - ops.filter(x => K.ids.has(x.id)).reduce((s, x) => s + Math.abs(x.montant), 0), r = N.lireMontant(t.value) || 0; $('#rreste').textContent = r > 0 && r <= M ? `Reste à ta charge : ${eur(M - r)}. Touche « Enregistrer » en bas.` : r > M ? `C'est plus que ce qui reste à rembourser (${eur(M)}).` : 'Puis touche « Enregistrer » en bas : le remboursement est créé tout seul.'; }
   else if (t.name === 'cat' && ['fop', 'flot'].includes(t.form?.id)) $('#dsous').innerHTML = (cat(t.value)?.subs || []).map(s => `<option value="${h(s)}">`).join('');
 });
 /** Liste des opérations derrière la fiche, avec les mêmes filtres et les mêmes années. */
@@ -1063,6 +1064,8 @@ const S = {
   fnotif: (f, d) => { remplir(d.get('t')); feuille.close(); rendre(); },
   fop: async (f, d) => {
     const o = ops.find(x => x.id === f.dataset.id), { freq, finRep, ...v } = { ...Object.fromEntries(d), pour: d.getAll('pour') }, m = N.lireMontant(v.montant), t = maintenant(), K = E.lien?.id === o.id ? E.lien : null; if (!m) return toast('Ce montant est illisible.');
+    const rm = v.nature === 'depense' && K?.sens === 'remb' && $('#rmont')?.value.trim(), rc = rm ? N.lireMontant(rm) : 0; if (rm && !(rc > 0)) return toast('Le montant reçu en espèces est illisible.');
+    if (rc && rc > Math.abs(m) - ops.filter(x => K.ids.has(x.id)).reduce((s, x) => s + Math.abs(x.montant), 0)) return toast("Tu as reçu plus que ce qui reste à rembourser : vérifie le montant.");
     const y = N.modifier(o, { ...v, ...(v.nature === 'remboursement' && K?.sens === 'dep' ? { lies: [...K.ids] } : o.lies?.length ? { lies: [] } : {}), montant: N.signer(v.nature, m, o.montant), aVerifier: (v.nature === 'depense' && !v.cat), motif: '' }, maintenant()); if (y.cat !== o.cat || y.sous !== o.sous || String(y.pour) !== String(o.pour)) apprendre(y, C.regles);
     if (freq && ['depense', 'contribution'].includes(y.nature)) y.prevu = creerPrevu(y, freq, finRep);
     const av = [o], ap = [y];
@@ -1070,8 +1073,9 @@ const S = {
       const avant = new Set(liensDe(o.id).map(x => x.id)), tous = ops.map(x => x.id === y.id ? y : x);
       for (const i of new Set([...avant, ...K.ids])) if (avant.has(i) !== K.ids.has(i)) { const r = ops.find(x => x.id === i), l = K.ids.has(i) ? [...new Set([...(r.lies || []), y.id])] : r.lies.filter(x => x !== y.id); av.push(r); ap.push(K.ids.has(i) ? N.lier(r, tous.filter(x => l.includes(x.id)), t) : N.modifier(r, { lies: l }, t)); }
     }
+    const neuf = rc ? N.rembourserEspeces(y, rc, $('#rdate').value || y.date, $('#rqui').value.trim(), N.nouvelId(), t) : null; if (neuf) ap.push(neuf);
     const mar = E.onglet === 'verifier' && C.mar && !E.jour && !y.aVerifier, suite = mar && suivanteMar(o);
-    await ecrire(ap); annulation = { mod: av, sup: [], prevu: freq ? y.prevu : undefined, ...(mar ? { mar: o.id } : {}) }; if (mar) { feuille.close(); montrerSuivante(suite); } else rendre(true); revenir(); toast(freq ? 'Modifié et programmé' : ap.length > 1 || y.lies?.length ? 'Modifié et relié' : 'Modifié', [['annuler', 'Annuler', '']]);
+    await ecrire(ap); annulation = { mod: av, sup: neuf ? [neuf.id] : [], prevu: freq ? y.prevu : undefined, ...(mar ? { mar: o.id } : {}) }; if (mar) { feuille.close(); montrerSuivante(suite); } else rendre(true); revenir(); toast(neuf ? `Remboursé : ${eur(rc)}` : freq ? 'Modifié et programmé' : ap.length > 1 || y.lies?.length ? 'Modifié et relié' : 'Modifié', [['annuler', 'Annuler', '']]);
   },
   ffreq: (f, d) => { E.s.freq = d.get('freq'); E.s.fin = E.s.freq ? d.get('finRep') : ''; feuille.close(); rendre(); },
   fprevu: async (f, d) => {

@@ -381,3 +381,9 @@ test('virements et prélèvements séparés', () => {
   const p = o('SDD CORE: ABC FOURNISSEUR PROVA', -3000), v = o('VS.DISP. FAVORE ROSSI MARIO', -4000), r = o('BON.DA ROSSI MARIO', 5000, { nature: 'transfert', moyen: 'cb' }), c = o('Rossi', -8000, { nature: 'contribution', compte: 'perso' });
   a.deepEqual([p, v, r, c].map(N.estUnVirement), [false, true, true, true]); a.deepEqual([p, v, r, c].map(N.estPrelevement), [true, false, false, false]);
 });
+
+test('remboursement en espèces créé depuis la dépense', () => {
+  const d = { ...op({ montant: -5000 }), id: 'd', nature: 'depense', compte: 'perso', moyen: 'virement', cat: 'Loisirs', pour: ['enfant1'], bruts: [], empreintes: [] }, r = N.rembourserEspeces(d, 2000, '2026-03-04', 'Prova', 'r', 'T');
+  a.deepEqual([r.id, r.montant, r.nature, r.moyen, r.cat, r.pour, r.lies, r.marchand, r.aVerifier], ['r', 2000, 'remboursement', 'especes', 'Loisirs', ['enfant1'], ['d'], 'Prova', false]);
+  const f = N.flux([d, r]); a.deepEqual([f.depenses, f.especes], [3000, 0]);
+});
