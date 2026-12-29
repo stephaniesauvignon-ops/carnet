@@ -66,7 +66,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '50, du 29 décembre 2026';
+const VERSION = '51, du 29 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, cpt: '', memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 /** Le message vit dans la fenêtre ouverte : ailleurs, il serait caché derrière elle et ses boutons ne répondraient pas. */
@@ -450,6 +450,21 @@ function etat(sel) {
   <table><tr><th></th>${T.map(x => `<th>${h(nomC(x[0]))}</th>`).join('')}</tr><tr><td>Payé directement</td>${T.map(x => `<td>${eur(x[1].direct, false)}</td>`).join('')}</tr><tr><td>Versé au compte joint</td>${T.map(x => `<td>${eur(x[1].verse, false)}</td>`).join('')}</tr></table>
   <p class="doux">Achats faits avec le compte joint : ${eur(e.joint, false)}, pour ${eur(e.moi.verse + e.conjoint.verse, false)} versés. Seules les dépenses de ${h(nomC('conjoint'))} que tu as saisies sont comptées.</p></div>`;
 }
+/** Entrées et sorties de la période choisie, sur mes comptes : résumé dans l'analyse, détail dans une feuille. */
+const fluxDe = l => N.flux(l, nomC('conjoint'));
+const lignesFlux = f => [['Revenus', f.entrees], ...(f.recu ? [[`Reçu de ${h(nomC('conjoint'))}`, f.recu]] : []), ['Dépenses payées par moi', -f.depenses], ['Versé au compte joint', -f.verse], ...(f.especes ? [["Espèces retirées, sans détail", -f.especes]] : [])].map(([a, x]) => `<tr><td>${a}</td><td>${x > 0 ? '+' : ''}${eur(x, false)}</td></tr>`).join('') + (f.entrees ? `<tr><td><b>${f.reste < 0 ? 'Dépensé en plus' : 'Reste'}</b></td><td><b>${eur(Math.abs(f.reste), false)}</b></td></tr>` : '');
+function carteFlux() {
+  const f = fluxDe(actives().filter(dansPeriode)); if (!f.entrees && !f.depenses && !f.verse) return '';
+  return `<div class="carte"><h2>Mes entrées et sorties</h2><table>${lignesFlux(f)}</table>${f.entrees ? '' : `<p class="doux">Aucun revenu enregistré en ${nomPeriode()}. Il apparaîtra avec le relevé de ton compte.</p>`}<div class="pile"><button class="bord" data-a="flux">Voir mes revenus</button></div></div>`;
+}
+function feuilleFlux() {
+  const l = actives(), f = fluxDe(l.filter(dansPeriode)), avant = fluxDe(l.filter(o => o.date.startsWith(E.mois ? `${E.an - 1}-${String(E.mois).padStart(2, '0')}` : `${E.an - 1}`)));
+  const M = MOIS.map((m, i) => [m, fluxDe(l.filter(o => o.date.startsWith(`${E.an}-${String(i + 1).padStart(2, '0')}`)))]).filter(([, x]) => x.entrees || x.depenses || x.verse), plein = M.filter(([, x]) => x.entrees), moy = plein.reduce((s, [, x]) => s + x.reste, 0) / (plein.length || 1), S = [...f.sources].sort((a, b) => b[1] - a[1]);
+  ouvrirFeuille(`${titre('Mes entrées et sorties')}<p class="doux" style="text-align:center">${majuscule(nomPeriode())}</p><table>${lignesFlux(f)}</table>${E.mois && avant.entrees && f.entrees ? `<p class="doux">Revenus en ${nomPeriode().replace(E.an, E.an - 1)} : ${eur(avant.entrees, false)}.</p>` : ''}
+  <h2>D'où vient l'argent</h2>${S.map(([k, x]) => `<button class="top" data-a="voirrev" data-id="${h(k)}"><span>${h(majuscule(k || 'Sans nom'))}</span><b>${eur(x)}</b></button>`).join('') || '<p class="doux">Aucun revenu sur cette période.</p>'}${f.aVerifier ? `<p class="motif">${f.aVerifier} revenu${f.aVerifier > 1 ? 's' : ''} à vérifier : le total peut encore changer.</p>` : ''}
+  <h2>${E.an}, mois par mois</h2><table><tr><th>Mois</th><th>Entrées</th><th>Sorties</th><th>Reste</th></tr>${M.map(([m, x]) => `<tr><td>${m}</td><td>${eur(x.entrees + x.recu, false)}</td><td>${eur(x.entrees + x.recu - x.reste, false)}</td><td>${x.entrees ? eur(x.reste, false) : '–'}</td></tr>`).join('')}</table>${plein.length > 1 ? `<p>En moyenne, ${moy < 0 ? 'tu dépenses' : 'il te reste'} <b>${eur(Math.abs(moy), false)}</b> ${moy < 0 ? 'de plus que ce qui rentre, chaque mois' : 'par mois'}, sur ${plein.length} mois avec un revenu.</p>` : ''}
+  <p class="doux">Seulement tes comptes : ni le salaire de ${h(nomC('conjoint'))}, ni les achats payés avec le compte joint. Les remboursements sont déduits des dépenses et l'argent déplacé entre tes comptes ne compte pas. « Sorties » = dépenses, versements au compte joint et espèces sans détail.</p>`);
+}
 /** Années affichées, mois comparables et données manquantes : la base commune des écrans d'analyse. */
 function cadre(l) {
   const auj = aujourdhui(), mm = E.mois && String(E.mois).padStart(2, '0');
@@ -549,6 +564,7 @@ function vAnalyse() {
   <p class="doux">${E.vue === 'personne' && E.pers === 'couple' ? `Les achats pour ${h(nomC('moi').toLowerCase())} et ${h(nomC('conjoint'))} seulement, en entier. Ils comptent aussi pour moitié dans le total de chacun.` : vues[E.vue][1]}${E.vue === 'personne' && E.pers !== 'couple' ? ` Dont ${eur(sel.reduce((s, o) => s + (o.pour.length === 1 ? N.effet(o, V) : 0), 0))} rien que pour ${h(nomC(E.pers))}.` : ''}</p>
   ${sp.length && !['tout', 'marchand'].includes(E.vue) ? `<p class="motif">${sp.length} dépense${sp.length > 1 ? 's' : ''} (${eur(sp.reduce((s, o) => s - o.montant, 0), false)}) sans « pour qui » ${sp.length > 1 ? 'ne sont pas comptées' : "n'est pas comptée"} ici. <button class="lien" data-a="versPour">Préciser</button></p>` : ''}${E.vue === 'nous' ? etat(selT) : ''}
   ${b.nAVerifier ? `<p class="motif">${b.nAVerifier} opération${b.nAVerifier > 1 ? 's' : ''} à vérifier (${eur(b.aVerifier, false)}) : la répartition peut encore changer. <button class="lien" ${E.vue === 'marchand' ? `data-a="allermar" data-id="${h(E.marA)}"` : 'data-a="onglet" data-id="verifier"'}>Vérifier</button></p>` : ''}${vides.length ? `<p class="doux">Aucune donnée pour : ${vides.join(', ').toLowerCase()}.</p>` : ''}
+  ${['tout', 'moi'].includes(E.vue) && !E.cpt ? carteFlux() : ''}
   ${cpts.length > 1 || E.cpt ? `<h2>Par compte</h2><p class="doux">${E.cpt ? `Toute la page ne montre que ${h(nomC(E.cpt))}. <button class="lien" data-a="cpt" data-id="">Tous les comptes</button>` : 'Chaque compte a sa couleur, reprise dans les barres plus bas. Touche un compte pour voir seulement ses dépenses.'}</p>${cpts.map(([i, n, x]) => `<button class="top${E.cpt && E.cpt !== i ? ' pale' : ''}" data-a="cpt" data-id="${h(i)}" aria-pressed="${E.cpt === i}"><span>${h(n)}${E.cpt === i ? ' ✕' : ''}</span><b>${eur(x, false)}</b><small>${Math.round(Math.max(0, x) / tc * 100)} %</small><i class="c-${i}" style="width:${Math.max(1, x / mc * 100)}%"></i></button>`).join('')}` : ''}
   ${top.length ? `<h2>Où part l'argent${E.cpt ? ` : ${h(nomC(E.cpt))}` : ''}</h2>${top.slice(0, nt).map(([k, x]) => rang(libelleAxe('cat', k), x, k === 'Versement au compte joint' ? '' : k, [k])).join('')}${reste > 0 ? rang(`Tout le reste (${top.length - nt}) : voir le détail`, reste, '+', top.slice(nt).map(x => x[0])) : pliable ? '<button class="lien" data-a="toutTop">Réduire la liste</button>' : ''}` : '<p class="vide">Aucune dépense sur cette période.</p>'}
   ${gros.length ? `<h2>Les plus grosses dépenses</h2>${gros.map(ligneOp).join('')}` : ''}
@@ -850,6 +866,8 @@ const A = {
   autreMar: () => ouvrirFeuille(`${titre('Choisir un commerçant')}<input id="qmarA" type="search" placeholder="Ex. Vinted" aria-label="Chercher un commerçant"><div id="lmarA">${listeMarA('')}</div>`),
   tousMar: () => { E.tousMar = !E.tousMar; rendre(true); },
   toutvoir: d => { E.yAna = vue.scrollTop; const ids = new Set(opsDe(d.id).filter(o => !d.v || dansPeriode(o)).map(o => o.id)); E.filtre = { garde: o => ids.has(o.id), vue: 'tout', ana: true, titre: `${d.id} · ${d.v ? nomPeriode() : 'toutes les années'}` }; E.q = ''; E.max = 100; E.onglet = 'operations'; feuille.close(); rendre(); },
+  flux: () => feuilleFlux(),
+  voirrev: d => { E.yAna = vue.scrollTop; const ids = new Set(actives().filter(o => o.nature === 'revenu' && o.compte === 'perso' && o.motif !== 'paypal' && dansPeriode(o) && !N.flux([o], nomC('conjoint')).recu && N.nomCommercant(o.marchand) === d.id).map(o => o.id)); E.filtre = { garde: o => ids.has(o.id), vue: 'tout', ana: true, titre: `Revenus · ${majuscule(d.id)} · ${nomPeriode()}` }; E.q = ''; E.max = 100; E.onglet = 'operations'; feuille.close(); rendre(); },
   versAna: () => { E.filtre = null; E.onglet = 'analyse'; rendre(); vue.scrollTop = E.yAna; },
   part: d => { E.part = d.id; $('#lverif').innerHTML = listePart(''); }, choisirverif: () => { E.part = E.file === 'pour' || !ops.some(o => !o.supprime && o.aVerifier) ? 'pour' : 'type'; ouvrirFeuille(`${titre('Choisir un commerçant')}<input id="qverif" type="search" placeholder="Ex. Vinted" aria-label="Chercher un commerçant"><div id="lverif">${listePart('')}</div>`); },
   allermar: async d => { await garderLigne(); C.mar = { nom: d.id, tout: false, faits: [], ouv: null, b: null }; E.onglet = 'verifier'; E.qmar = ''; E.maxMar = 100; E.serie = null; if (!lignesMar().length) C.mar.tout = true; const o = !C.mar.tout && lignesMar().find(simpleMar); if (o) ouvrirLigne(o.id); memoriser(); feuille.close(); rendre(); },

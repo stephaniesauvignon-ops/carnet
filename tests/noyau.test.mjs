@@ -348,3 +348,10 @@ test('PayPal « Altro » sans nom : argent interne, sauf si un nom est connu', (
   const o = (id, m, txt, x = {}) => ({ ...op({ date: '2025-02-01', montant: m, marchand: 'Altro' }), id, releve: 'paypal', moyen: 'paypal', nature: m < 0 ? 'depense' : 'revenu', empreintes: [], bruts: [{ donnees: { 'ID historique': id, 'Libellé': txt } }], ...x });
   a.deepEqual(N.internesPaypal([o('a', -10, '| Altro | Completata |'), o('b', 10, '| Altro | Completata |'), o('c', -10, 'Bottega | Altro | Completata |'), o('d', -10, '| Altro | Completata |', { nature: 'transfert' }), o('e', -10, '| Altro | Completata |', { releve: 'perso' }), o('f', -10, '| Altro | Completata |', { marchand: 'Libreria' })]).map(x => x.id), ['a', 'b']);
 });
+
+test('entrées et sorties : revenus, dépenses nettes, versements et espèces de mon compte', () => {
+  const o = (nature, montant, x = {}) => ({ ...op({ date: '2026-03-02', montant, marchand: 'Prova' }), nature, compte: 'perso', moyen: 'cb', motif: '', ...x });
+  const f = N.flux([o('revenu', 200000), o('revenu', 5000, { motif: 'paypal' }), o('revenu', 9000, { compte: 'joint' }), o('depense', -50000), o('remboursement', 10000), o('depense', -3000, { moyen: 'especes' }), o('retrait', -8000), o('contribution', -80000), o('transfert', -7000), o('depense', -9900, { supprime: true })]);
+  a.deepEqual([f.entrees, f.depenses, f.verse, f.especes, f.reste], [200000, 43000, 80000, 5000, 72000]);
+  const g = N.flux([o('transfert', 6000, { marchand: 'Bonifico MITT.: ROSSI MARIO' }), o('transfert', 500, { marchand: 'Mariotti' }), o('revenu', 1000)], 'Mario'); a.deepEqual([g.entrees, g.recu, g.reste], [1000, 6000, 7000]);
+});

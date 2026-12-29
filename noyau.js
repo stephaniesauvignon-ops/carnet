@@ -215,6 +215,19 @@ export function avancement(ops, jour) {
 export const sansPour = o => !o.supprime && o.nature === 'depense' && !o.pour.length;
 /** Argent liquide retiré et pas encore détaillé, pour un compte. */
 export const poche = (ops, compte) => ops.reduce((s, o) => s + (o.supprime || o.compte !== compte ? 0 : o.nature === 'retrait' ? -o.montant : o.moyen === 'especes' && o.nature === 'depense' ? o.montant : 0), 0);
+/** Mes entrées et sorties : revenus, dépenses nettes payées par moi, versements au compte joint, liquide retiré sans détail. Transferts exclus. */
+export function flux(ops, conjoint = '') {
+  const c = sansAccent(conjoint);
+  const f = { entrees: 0, recu: 0, depenses: 0, verse: 0, especes: 0, reste: 0, aVerifier: 0, sources: new Map() }; let retire = 0, liquide = 0;
+  for (const o of ops) if (!o.supprime && o.compte === 'perso') {
+    if (c && o.montant > 0 && ['revenu', 'transfert'].includes(o.nature) && sansAccent(o.marchand).split(/[^a-z]+/).includes(c)) f.recu += o.montant;
+    else if (o.nature === 'revenu') { if (o.motif === 'paypal') continue; f.entrees += o.montant; if (o.aVerifier) f.aVerifier++; const k = nomCommercant(o.marchand); f.sources.set(k, (f.sources.get(k) || 0) + o.montant); }
+    else if (o.nature === 'depense' || o.nature === 'remboursement') { f.depenses -= o.montant; if (o.moyen === 'especes') liquide -= o.montant; }
+    else if (o.nature === 'contribution') f.verse -= o.montant;
+    else if (o.nature === 'retrait') retire -= o.montant;
+  }
+  f.especes = Math.max(0, retire - liquide); f.reste = f.entrees + f.recu - f.depenses - f.verse - f.especes; return f;
+}
 export function bilan(ops, v) {
   const b = { brut: 0, rembourse: 0, net: 0, revenus: 0, transferts: 0, retraits: 0, aVerifier: 0, nAVerifier: 0, n: 0 };
   for (const o of ops) {
