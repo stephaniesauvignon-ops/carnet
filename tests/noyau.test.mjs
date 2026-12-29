@@ -366,3 +366,18 @@ test('noms vus : un revenu a son total à part et peut être rapproché', () => 
   const v = N.clesVues([op({ marchand: 'Institut Prova Roma', montant: 9000, nature: 'revenu' }), op({ marchand: 'Institut Prova Roma', montant: 500, nature: 'remboursement' }), op({ marchand: 'Bonifico', montant: 700, nature: 'revenu', motif: 'paypal' })]);
   a.equal(v.length, 1); a.deepEqual([v[0].n, v[0].t, v[0].r], [2, -500, 9000]);
 });
+
+test('motif des virements : reçu, envoyé, absent', () => {
+  const o = (m, montant, d) => ({ ...op({ date: '2026-03-02', montant, marchand: m }), moyen: 'virement', releve: 'perso', compte: 'perso', motif: '', empreintes: [], bruts: [{ donnees: { 'ID historique': 'x', 'Détail original': d } }] });
+  const f = " Bonifico A Vostro Favore Disposto Da MITT. ISTITUTO PROVA BENEF. X";
+  a.equal(N.motifVirement(o('ISTITUTO PROVA', 9000, 'COD.DISP. 1D9300000 R SALAIRE MAI 2026 PERS R SALAIRE MAI 2026 PERS. ADMIN DP CF 2026/1 R SALAIRE MAI 2026 PERS. ADMIN' + f)), 'Salaire mai 2026');
+  a.equal(N.motifVirement(o('ISTITUTO PROVA', 9000, 'COD.DISP. SUPP Distinta260 RIMBORSO SINISTRO' + f)), 'Rimborso sinistro');
+  a.equal(N.motifVirement(o('Rossi Mario', -3000, 'Bonifico Da Voi Disposto A Favore Di Rossi Mario Noleggio bici A')), 'Noleggio bici'); a.equal(N.motifVirement(o('Rossi Mario', -3000, 'Bonifico Da Voi Disposto A Favore Di Rossi Mario')), '');
+  a.equal(N.virementRecu(o('ISTITUTO PROVA', 9000, 'x')), true); a.equal(N.virementRecu(o('Rossi', -9000, 'x')), false);
+});
+
+test('virements et prélèvements séparés', () => {
+  const o = (m, montant, x = {}) => ({ ...op({ date: '2026-03-02', montant, marchand: m }), moyen: 'virement', releve: 'joint', compte: 'joint', motif: '', empreintes: [], bruts: [], ...x });
+  const p = o('SDD CORE: ABC FOURNISSEUR PROVA', -3000), v = o('VS.DISP. FAVORE ROSSI MARIO', -4000), r = o('BON.DA ROSSI MARIO', 5000, { nature: 'transfert', moyen: 'cb' }), c = o('Rossi', -8000, { nature: 'contribution', compte: 'perso' });
+  a.deepEqual([p, v, r, c].map(N.estUnVirement), [false, true, true, true]); a.deepEqual([p, v, r, c].map(N.estPrelevement), [true, false, false, false]);
+});

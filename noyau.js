@@ -332,6 +332,21 @@ export function retirerReservations(ops, maj) {
   for (const o of ops) if (!fait.has(o.id) && o.lies?.some(i => vers.has(i))) r.push(modifier(o, { lies: [...new Set(o.lies.map(i => vers.get(i) || i))] }, maj));
   return r;
 }
+/** Argent reçu par virement (recharges et PayPal exclus). */
+export const virementRecu = o => !o.supprime && o.montant > 0 && !['prepayee', 'paypal'].includes(releve(o)) && o.motif !== 'paypal' && (o.moyen === 'virement' || /bonifico|\bbon\. ?da\b|virement/i.test(o.marchand + ' ' + texteBanque(o)));
+/** Argent envoyé par virement, versements au compte joint compris. */
+export const virementEnvoye = o => estVirement(o) || (!o.supprime && o.nature === 'contribution' && o.montant < 0);
+export const estUnVirement = o => virementRecu(o) || virementEnvoye(o);
+/** Prélèvement automatique (énergie, téléphone, impôts) : rangé par la banque avec les virements, mais demandé par le fournisseur. */
+export const estPrelevement = o => !o.supprime && o.moyen === 'virement' && o.montant < 0 && !estUnVirement(o);
+/** Motif d'un virement, tel que la banque l'a transmis : « Salaire mars 2026 ». Vide si le relevé n'en donne pas. */
+export function motifVirement(o) {
+  if (!(o.bruts || []).length) return '';
+  const t = texteBanque(o), recu = t.match(/^COD\. ?DISP\. +(?:SUPP +)?(?:\S*\d\S* +)?(.+?) +Bonifico A Vostro Favore/i), envoye = t.match(/Disposto A Favore Di:? +(.+)$/i); let m = '';
+  if (recu) { const p = recu[1].replace(/^R (?=\S)/, '').split(/ R (?=[A-Z])/); m = p[1] && p[1].startsWith(p[0].split(' ').slice(0, 2).join(' ')) ? p[1] : p[0]; m = m.replace(/ (PERS\b|ADMIN|DP PILOTE|CF \d).*$/i, ''); }
+  else if (envoye) { const nom = nomLisible(o.avantBenef?.marchand || o.marchand).replace(/^.*favore di:? */i, ''); if (nom && sansAccent(envoye[1]).startsWith(sansAccent(nom))) m = envoye[1].slice(nom.length).replace(/ A$/, ''); }
+  m = m.replace(/\s+/g, ' ').trim(); return /[a-z]{3}/i.test(m) && !/^null$/i.test(m) && !/paypal/i.test(m) ? (m[0].toUpperCase() + m.slice(1).toLowerCase()).slice(0, 80) : '';
+}
 /** Recherche dans la liste. */
 export function chercher(ops, texte) {
   const q = sansAccent(texte).trim(), nombre = /^[-+]?\d[\d.\s]*([.,]\d{0,2})?\s*€?$/.test(q); if (!q) return ops;

@@ -76,3 +76,5 @@ dialog .gauche{justify-content:flex-start}dialog #lvoy .valide,dialog #lvir .val
 #lvoy h3{margin:14px 0 2px;font-size:14px;color:var(--ink)}#lvoy h3:first-letter{text-transform:uppercase}
 .choix-l>.nu{flex:1;min-width:0}.voyd{padding:4px 12px 14px;margin-bottom:4px;background:var(--pale);border:1px solid var(--trait);border-radius:12px}
 dialog #toast{top:calc(8px + env(safe-area-inset-top));bottom:auto}
+
+.source{border-bottom:1px solid var(--trait)}.source summary{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;list-style:none}.source summary span{flex:1;overflow-wrap:anywhere}.source summary::after{content:'›';color:var(--doux);transform:rotate(90deg)}.source[open] summary::after{transform:rotate(-90deg)}
