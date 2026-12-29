@@ -496,7 +496,7 @@ export function devinerNature(l, montant) {
   if (FRAIS_RECHARGE.test(s) && montant < 0) return 'depense';
   if (/commission|spese|canone|imposta di bollo/.test(s) && montant < 0) return 'depense';
   if (/prelievo|prelev\. |bancomat atm/.test(s) && montant < 0) return 'retrait';
-  if (/ricarica/.test(s) && /carta|prepagat|postepay/.test(s) || /bonifico bancario sul conto paypal|versamento generico con carta|giroconto|conversione di valuta/.test(s)) return 'transfert';
+  if (montant > 0 && RECHARGE_RECUE.test(s) || /ricarica/.test(s) && /carta|prepagat|postepay/.test(s) || /bonifico bancario sul conto paypal|versamento generico con carta|giroconto|conversione di valuta/.test(s)) return 'transfert';
   if (montant > 0) return /rimborso|storno|refund|riaccredito/.test(s) ? 'remboursement' : 'revenu';
   return 'depense';
 }
@@ -573,11 +573,14 @@ export function lignesHistorique(L, dico = {}) {
   return { lignes, erreurs, netFichier, format: 'hist' };
 }
 const CARBURANT = /\b(esso|eni|agip|q8|ip|tamoil|shell|total\w*|repsol|api|carbur\w*|stazione di servizio|benzin\w*|petrol\w*|autogrill|distrib)\b/i;
+/** Le relevé de la carte prépayée écrit seulement « Ricarica » quand la recharge arrive : mon argent, pas un revenu. */
+const RECHARGE_RECUE = /^\W*ricarica\b/;
 /** Frais pris par la banque à chaque recharge : une vraie dépense, contrairement à la recharge. */
 const FRAIS_RECHARGE = /\bcosto (della )?ricarica/;
 export const estFraisRecharge = o => o.montant < 0 && o.montant >= -500 && FRAIS_RECHARGE.test(sansAccent([o.marchand, ...(o.bruts || []).flatMap(b => Object.values(b.donnees || {}).filter(v => typeof v === 'string'))].join(' | ')));
-/** Remet en dépense les frais de recharge importés comme transferts. Une nature déjà changée à la main n'est pas touchée. */
-export const corrigerFrais = (ops, maj) => ops.filter(o => !o.supprime && o.nature === 'transfert' && estFraisRecharge(o) && !o.histo?.some(x => x.champ === 'nature')).map(o => modifier(o, { nature: 'depense', cat: 'Frais bancaires', aVerifier: false, motif: '' }, maj));
+/** Remet en dépense les frais de recharge importés comme transferts, et en transferts les recharges reçues importées comme revenus. Une nature déjà changée à la main n'est pas touchée. */
+export const corrigerFrais = (ops, maj) => ops.filter(o => !o.supprime && !o.histo?.some(x => x.champ === 'nature')).flatMap(o => o.nature === 'transfert' && estFraisRecharge(o) ? [modifier(o, { nature: 'depense', cat: 'Frais bancaires', aVerifier: false, motif: '' }, maj)]
+  : o.nature === 'revenu' && o.montant > 0 && releve(o) === 'prepayee' && RECHARGE_RECUE.test(sansAccent(o.marchand)) ? [modifier(o, { nature: 'transfert', cat: '', aVerifier: false, motif: '' }, maj)] : []);
 /** Recharge de la carte prépayée : jamais un versement au compte joint, même à montant égal. */
 export const estRecharge = o => !estFraisRecharge(o) && /ricarica|recharge/i.test([o.marchand, o.type, o.bruts?.[0]?.donnees?.['Type de dépense']].join(' '));
 /** Repère les classements douteux sans changer les catégories. */

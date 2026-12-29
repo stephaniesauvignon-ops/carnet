@@ -355,3 +355,9 @@ test('entrées et sorties : revenus, dépenses nettes, versements et espèces de
   a.deepEqual([f.entrees, f.depenses, f.verse, f.especes, f.reste], [200000, 43000, 80000, 5000, 72000]);
   const g = N.flux([o('transfert', 6000, { marchand: 'Bonifico MITT.: ROSSI MARIO' }), o('transfert', 500, { marchand: 'Mariotti' }), o('revenu', 1000)], 'Mario'); a.deepEqual([g.entrees, g.recu, g.reste], [1000, 6000, 7000]);
 });
+
+test('recharge reçue sur la carte prépayée : argent déplacé, pas un revenu', () => {
+  a.equal(N.devinerNature('RICARICA', 20000), 'transfert'); a.equal(N.devinerNature('Stipendio', 20000), 'revenu');
+  const o = (id, x = {}) => ({ ...op({ date: '2026-11-28', montant: 20000, marchand: 'RICARICA' }), id, nature: 'revenu', compte: 'perso', moyen: 'prepayee', releve: 'prepayee', bruts: [], histo: [], ...x });
+  const y = N.corrigerFrais([o('a'), o('b', { histo: [{ champ: 'nature' }] }), o('c', { marchand: 'Vinted' }), o('d', { releve: 'perso' })], 'T'); a.deepEqual(y.map(x => [x.id, x.nature]), [['a', 'transfert']]);
+});
