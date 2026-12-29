@@ -115,10 +115,10 @@ export const nomCommercant = l => { let n = NOMS.get(l); if (!n) NOMS.set(l, n =
 const COURANTS = new Set('paypal bonifico pagamento addebito carta conto favore ristorante trattoria osteria pizzeria caffe gelateria panificio pasticceria forno supermercato supermercati market farmacia parafarmacia libreria cartoleria cinema teatro hotel albergo boutique negozio store shop metro treno stazione centro casa italia italy europe roma torino napoli palermo firenze genova bologna venezia paris france london piazza corso viale largo stipendio versement condominio societa ltd limited gmbh sarl'.split(' '));
 /** Premier mot qui distingue vraiment ce commerçant (« paypal vinted » donne « vinted »). */
 export const motCle = k => k.split(' ').find(m => m.length >= 4 && !COURANTS.has(m)) || '';
-/** Tous les noms vus dans les dépenses et remboursements : nombre et total net. */
+/** Tous les noms vus dans les dépenses, remboursements et revenus : nombre, total net dépensé, et total reçu (r) s'il y a des revenus. */
 export function clesVues(ops) {
   const r = new Map();
-  for (const o of ops) if (!o.supprime && (o.nature === 'depense' || o.nature === 'remboursement')) { const k = cleNom(o.marchand); if (!k) continue; const x = r.get(k) || r.set(k, { k, n: 0, t: 0 }).get(k); x.n++; x.t -= o.montant; }
+  for (const o of ops) if (!o.supprime && ['depense', 'remboursement', 'revenu'].includes(o.nature) && o.motif !== 'paypal') { const k = cleNom(o.marchand); if (!k) continue; const x = r.get(k) || r.set(k, { k, n: 0, t: 0 }).get(k); x.n++; if (o.nature === 'revenu') x.r = (x.r || 0) + o.montant; else x.t -= o.montant; }
   return [...r.values()].sort((a, b) => b.t - a.t);
 }
 /** Mots partagés par plusieurs noms pas encore rapprochés. */

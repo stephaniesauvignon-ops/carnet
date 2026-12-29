@@ -361,3 +361,8 @@ test('recharge reçue sur la carte prépayée : argent déplacé, pas un revenu'
   const o = (id, x = {}) => ({ ...op({ date: '2026-11-28', montant: 20000, marchand: 'RICARICA' }), id, nature: 'revenu', compte: 'perso', moyen: 'prepayee', releve: 'prepayee', bruts: [], histo: [], ...x });
   const y = N.corrigerFrais([o('a'), o('b', { histo: [{ champ: 'nature' }] }), o('c', { marchand: 'Vinted' }), o('d', { releve: 'perso' })], 'T'); a.deepEqual(y.map(x => [x.id, x.nature]), [['a', 'transfert']]);
 });
+
+test('noms vus : un revenu a son total à part et peut être rapproché', () => {
+  const v = N.clesVues([op({ marchand: 'Institut Prova Roma', montant: 9000, nature: 'revenu' }), op({ marchand: 'Institut Prova Roma', montant: 500, nature: 'remboursement' }), op({ marchand: 'Bonifico', montant: 700, nature: 'revenu', motif: 'paypal' })]);
+  a.equal(v.length, 1); a.deepEqual([v[0].n, v[0].t, v[0].r], [2, -500, 9000]);
+});

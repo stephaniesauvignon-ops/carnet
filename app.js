@@ -66,7 +66,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '52, du 29 décembre 2026';
+const VERSION = '53, du 29 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, cpt: '', memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 /** Le message vit dans la fenêtre ouverte : ailleurs, il serait caché derrière elle et ses boutons ne répondraient pas. */
@@ -460,8 +460,11 @@ function carteFlux() {
 function feuilleFlux() {
   const l = actives(), f = fluxDe(l.filter(dansPeriode)), avant = fluxDe(l.filter(o => o.date.startsWith(E.mois ? `${E.an - 1}-${String(E.mois).padStart(2, '0')}` : `${E.an - 1}`)));
   const M = MOIS.map((m, i) => [m, fluxDe(l.filter(o => o.date.startsWith(`${E.an}-${String(i + 1).padStart(2, '0')}`)))]).filter(([, x]) => x.entrees || x.depenses || x.verse), plein = M.filter(([, x]) => x.entrees), moy = plein.reduce((s, [, x]) => s + x.reste, 0) / (plein.length || 1), S = [...f.sources].sort((a, b) => b[1] - a[1]);
+  // Noms qui commencent par les deux mêmes mots (« Institut Prova Roma », « Institut Prova Italia ») : sans doute la même source.
+  const pareils = new Map(); for (const x of N.clesVues(l.filter(o => o.nature === 'revenu' && o.compte === 'perso' && !fluxDe([o]).recu))) { const k = x.k.split(' ').slice(0, 2).join(' '); if (k.includes(' ')) (pareils.get(k) || pareils.set(k, new Set()).get(k)).add(N.nomDeCle(x.k)); }
+  const reunir = [...pareils].filter(([, x]) => x.size > 1);
   ouvrirFeuille(`${titre('Mes entrées et sorties')}<p class="doux" style="text-align:center">${majuscule(nomPeriode())}</p><table>${lignesFlux(f)}</table>${E.mois && avant.entrees && f.entrees ? `<p class="doux">Revenus en ${nomPeriode().replace(E.an, E.an - 1)} : ${eur(avant.entrees, false)}.</p>` : ''}
-  <h2>D'où vient l'argent</h2>${S.map(([k, x]) => `<button class="top" data-a="voirrev" data-id="${h(k)}"><span>${h(majuscule(k || 'Sans nom'))}</span><b>${eur(x)}</b></button>`).join('') || '<p class="doux">Aucun revenu sur cette période.</p>'}${f.aVerifier ? `<p class="motif">${f.aVerifier} revenu${f.aVerifier > 1 ? 's' : ''} à vérifier : le total peut encore changer.</p>` : ''}
+  <h2>D'où vient l'argent</h2>${S.map(([k, x]) => `<button class="top" data-a="voirrev" data-id="${h(k)}"><span>${h(majuscule(k || 'Sans nom'))}</span><b>${eur(x)}</b></button>`).join('') || '<p class="doux">Aucun revenu sur cette période.</p>'}${reunir.map(([k, x]) => `<div class="pile"><button class="bord" data-a="rapp" data-rev="1" data-id="${h([...x][0])}" data-v="${h(k)}">Réunir les ${x.size} noms « ${h(majuscule(k))} »</button></div>`).join('')}${f.aVerifier ? `<p class="motif">${f.aVerifier} revenu${f.aVerifier > 1 ? 's' : ''} à vérifier : le total peut encore changer.</p>` : ''}
   <h2>${E.an}, mois par mois</h2><table><tr><th>Mois</th><th>Entrées</th><th>Sorties</th><th>Reste</th></tr>${M.map(([m, x]) => `<tr><td>${m}</td><td>${eur(x.entrees + x.recu, false)}</td><td>${eur(x.entrees + x.recu - x.reste, false)}</td><td>${x.entrees ? eur(x.reste, false) : '–'}</td></tr>`).join('')}</table>${plein.length > 1 ? `<p>En moyenne, ${moy < 0 ? 'tu dépenses' : 'il te reste'} <b>${eur(Math.abs(moy), false)}</b> ${moy < 0 ? 'de plus que ce qui rentre, chaque mois' : 'par mois'}, sur ${plein.length} mois avec un revenu.</p>` : ''}
   <p class="doux">Seulement tes comptes : ni le salaire de ${h(nomC('conjoint'))}, ni les achats payés avec le compte joint. Les remboursements sont déduits des dépenses et l'argent déplacé entre tes comptes ne compte pas. « Sorties » = dépenses, versements au compte joint et espèces sans détail.</p>`);
 }
@@ -600,8 +603,8 @@ function lignesRapp() {
 }
 function corpsRapp() {
   const l = lignesRapp(), on = l.filter(x => x.mis), q = motRapp(), idees = l.length ? [] : N.rapprochementsPossibles(E.rapp.vues).slice(0, 8);
-  return `${l.map(x => `<label class="choix-l"><input type="checkbox" data-rapp="${h(x.k)}"${x.mis ? ' checked' : ''}><span><b>${h(x.k)}</b><small>${x.n} opération${x.n > 1 ? 's' : ''}${x.ailleurs ? ` · déjà dans « ${h(x.ailleurs)} »` : ''}</small></span><b>${eur(x.t)}</b></label>`).join('')}
-  ${l.length ? `<p><b>${on.length} nom${on.length > 1 ? 's' : ''} coché${on.length > 1 ? 's' : ''} : ${eur(on.reduce((s, x) => s + x.t, 0))}</b></p>` : q.length >= 3 ? '<p class="doux">Aucun commerçant avec ce nom.</p>' : ''}
+  return `${l.map(x => `<label class="choix-l"><input type="checkbox" data-rapp="${h(x.k)}"${x.mis ? ' checked' : ''}><span><b>${h(x.k)}</b><small>${x.n} opération${x.n > 1 ? 's' : ''}${x.ailleurs ? ` · déjà dans « ${h(x.ailleurs)} »` : ''}</small></span><b>${x.r ? `+${eur(x.r)}` : eur(x.t)}</b></label>`).join('')}
+  ${l.length ? `<p><b>${on.length} nom${on.length > 1 ? 's' : ''} coché${on.length > 1 ? 's' : ''}${on.some(x => x.r) ? ` : ${eur(on.reduce((s, x) => s + (x.r || 0), 0))} reçus` : ` : ${eur(on.reduce((s, x) => s + x.t, 0))}`}</b></p>` : q.length >= 3 ? '<p class="doux">Aucun commerçant avec ce nom.</p>' : ''}
   ${idees.length && q.length < 3 ? `<p class="doux">Noms qui se ressemblent :</p><div class="puces">${idees.map(x => `<button type="button" data-a="rappmot" data-id="${h(x.mot)}">${h(majuscule(x.mot))} (${x.noms})</button>`).join('')}</div>` : ''}`;
 }
 function feuilleRapp() {
@@ -888,8 +891,8 @@ const A = {
   },
   allerverif: d => { C.mar = null; E.file = 'classer'; const R = rang(); R.passes = R.passes.filter(k => k !== d.id); if (R.br?.k !== d.id) R.br = null; R.en = d.id; E.serie = null; E.pq = []; memoriser(); feuille.close(); rendre(); },
   rapp: d => {
-    const nom = d.id || '', g = C.groupes.find(x => x.nom === nom), vues = N.clesVues(actives()), base = new Set(nom ? vues.filter(x => N.nomDeCle(x.k) === nom).map(x => x.k) : []), q = g ? g.mot : N.motCle(nom);
-    E.rapp = { ancien: g?.nom, vues, base, choix: new Map(), q, nom: g?.nom || majuscule(q || nom), nomMis: !!g, futur: g ? !!g.mot : true, op: d.op, de: nom }; feuilleRapp();
+    const nom = d.id || '', g = C.groupes.find(x => x.nom === nom), vues = N.clesVues(actives()), base = new Set(nom ? vues.filter(x => N.nomDeCle(x.k) === nom).map(x => x.k) : []), q = g ? g.mot : d.rev ? d.v : N.motCle(nom);
+    E.rapp = { ancien: g?.nom, vues, base, choix: new Map(), q, nom: g?.nom || majuscule(q || nom), nomMis: !!g, futur: g ? !!g.mot : true, op: d.op, de: nom, rev: !!d.rev }; feuilleRapp();
   },
   rappmot: d => { E.rapp.q = d.id; if (!E.rapp.nomMis) E.rapp.nom = majuscule(d.id); feuilleRapp(); },
   separernoms: async d => { annulation = { mod: [], sup: [], groupes: C.groupes, marA: E.marA }; if (E.marA === d.id) E.marA = null; C.groupes = C.groupes.filter(g => g.nom !== d.id); await ecrire(); feuille.close(); rendre(true); toast('Noms séparés', [['annuler', 'Annuler', '']]); },
@@ -1032,7 +1035,7 @@ const S = {
     if (!cles.length) return toast('Coche au moins un nom.'); if (!nom) return toast('Donne un nom à ce commerçant.');
     annulation = { mod: [], sup: [], groupes: C.groupes, marnom: C.mar?.nom, marA: E.marA }; if (E.marA && (E.marA === R.ancien || cles.includes(E.marA) || E.marA === R.de)) E.marA = nom; if (C.mar && E.onglet === 'verifier') C.mar.nom = nom; C.groupes = N.rapprocherNoms(C.groupes, { ancien: R.ancien, nom, cles, mot, sauf: mot ? l.filter(x => !x.mis).map(x => x.k) : [] });
     if (E.onglet === 'verifier') { N.definirGroupes(C.groupes); const x = lesGroupes().find(x => x.l.some(o => o.id === R.op)), Q = rang(); if (x) { Q.passes = Q.passes.filter(k => k !== x.k); Q.en = x.k; } E.serie = null; }
-    await ecrire(); feuille.close(); rendre(true); toast(`${nom} : ${cles.length} nom${cles.length > 1 ? 's' : ''} rapproché${cles.length > 1 ? 's' : ''}`, [['annuler', 'Annuler', '']]);
+    await ecrire(); feuille.close(); rendre(true); if (R.rev) feuilleFlux(); toast(`${nom} : ${cles.length} nom${cles.length > 1 ? 's' : ''} rapproché${cles.length > 1 ? 's' : ''}`, [['annuler', 'Annuler', '']]);
   },
   fperdu: async (f, d) => {
     const K = new Set(d.getAll('k')), t = maintenant(), l = N.reponsesPerdues(ops).filter(x => K.has(x.op.id)); if (!l.length) return toast('Aucune ligne cochée.');
