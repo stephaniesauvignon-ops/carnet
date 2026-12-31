@@ -420,3 +420,26 @@ test('salaire écrit en italien sur le relevé', () => {
   a.equal(m('ACCREDITO COMPETENZE MESE DI OTTOBRE 2026' + f), 'Salaire octobre 2026'); a.equal(m('ACCREDITO COMPETENZE DICEMBRE 2026' + f), 'Salaire décembre 2026');
   a.equal(m('ACCREDITO TREDICESIMA 2026' + f), 'Accredito tredicesima 2026'); a.equal(m(f.trim()), '');
 });
+
+test('soldes : rien ne compte deux fois', () => {
+  let i = 0; const o = x => ({ ...op({ date: '2026-11-10' }), id: 'o' + ++i, nature: 'depense', compte: 'perso', moyen: 'cb', releve: '', marchand: 'X', empreintes: [], bruts: [], histo: [], cree: 'T5', ...x });
+  const s = { montant: 100000, date: '2026-11-05', t: 'T1' }, f = (l, k) => N.mouvements(l, k, s).solde - s.montant;
+  a.equal(f([o({ montant: -1200 }), o({ montant: -500, moyen: 'especes' }), o({ montant: -5000, nature: 'retrait', moyen: 'especes' }), o({ montant: -900, date: '2026-11-04' }), o({ montant: -700, compte: 'partenaire' }), o({ montant: -100, supprime: true })], 'perso'), -6200);
+  a.equal(f([o({ montant: -300, date: '2026-11-05' }), o({ montant: -400, date: '2026-11-05', cree: 'T0' }), o({ montant: -600, date: '2026-11-05', lot: 'L' })], 'perso'), -300);
+  const v = o({ montant: -80000, nature: 'contribution' }), r = o({ montant: 80000, nature: 'transfert', compte: 'joint', date: '2026-11-12' }), c = o({ montant: -50000, nature: 'contribution', compte: 'partenaire' });
+  a.deepEqual([f([v], 'perso'), f([v], 'joint'), f([v, r], 'joint'), f([v, r, c], 'joint')], [-80000, 80000, 80000, 130000]);
+  const g = o({ montant: -10000, nature: 'transfert', marchand: 'Ricarica carta prepagata' }), g2 = o({ montant: 10000, nature: 'transfert', moyen: 'prepayee', marchand: 'RICARICA' }), po = o({ montant: -3000, nature: 'transfert', marchand: 'Ricarica Postepay' });
+  a.deepEqual([f([g], 'perso'), f([g], 'prepayee'), f([g, g2], 'prepayee'), f([po], 'prepayee')], [-10000, 10000, 10000, 0]);
+  const d = o({ montant: -2500, moyen: 'paypal' }), b = o({ montant: -2500, nature: 'transfert', moyen: 'paypal', releve: 'prepayee' });
+  a.deepEqual([f([d], 'perso'), f([d, b], 'perso'), f([d, b], 'prepayee')], [-2500, 0, -2500]);
+});
+test('revenus prévus et fin de mois', () => {
+  const p = (id, x) => ({ id, nom: id, montant: 1000, nature: 'depense', cat: '', compte: 'perso', moyen: 'cb', freq: 'mensuel', debut: '2026-11-25', fin: '', arret: '', sautes: [], ...x });
+  const P = [p('Salaire', { nature: 'revenu', montant: 290000 }), p('Versement', { nature: 'contribution', montant: 80000 }), p('Conjoint', { nature: 'contribution', compte: 'partenaire', montant: 50000 }), p('Avant', { debut: '2026-11-03' }), p('Oubli', { debut: '2026-11-08' })], s = { montant: 0, date: '2026-11-05', t: 'T' };
+  const f = (k, ops = []) => N.attendus(P, ops, k, s, '2026-11-10', '2026-11-30').map(e => [e.p.id, e.m]);
+  a.deepEqual(f('perso'), [['Oubli', -1000], ['Salaire', 290000], ['Versement', -80000]]); a.deepEqual(f('joint'), [['Versement', 80000], ['Conjoint', 50000]]);
+  const o = x => ({ ...op({ date: '2026-11-24' }), id: 'z', compte: 'perso', moyen: 'virement', releve: '', nature: 'revenu', empreintes: [], bruts: [], histo: [], ...x });
+  a.deepEqual(f('perso', [o({ montant: 291000, marchand: 'SALAIRE NOVEMBRE' })]).map(x => x[0]), ['Oubli', 'Versement']);
+  a.deepEqual(f('joint', [o({ montant: 50000, compte: 'joint', nature: 'transfert', marchand: 'AUTRE NOM' })]).map(x => x[0]), ['Versement']);
+  const S = ['2026-08-25', '2026-09-25', '2026-10-26'].map((date, i) => o({ id: 's' + i, date, montant: 296872, marchand: 'ISTITUTO PROVA' })); a.equal(N.proposerRevenus([], S)[0].montant, 296872); a.equal(N.proposerRevenus([p('ISTITUTO PROVA', { nature: 'revenu' })], S).length, 0);
+});

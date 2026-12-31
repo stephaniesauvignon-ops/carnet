@@ -79,3 +79,4 @@ dialog #toast{top:calc(8px + env(safe-area-inset-top));bottom:auto}
 
 .source{border-bottom:1px solid var(--trait)}.source summary{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;list-style:none}.source summary span{flex:1;overflow-wrap:anywhere}.source summary::after{content:'›';color:var(--doux);transform:rotate(90deg)}.source[open] summary::after{transform:rotate(-90deg)}
 .liquide{margin-top:12px;padding-top:4px}
+.tete .solde{display:block;width:100%;color:#fff}.legende i{display:inline-block;width:12px;height:12px;border-radius:3px;margin:0 6px 0 10px;vertical-align:-1px}

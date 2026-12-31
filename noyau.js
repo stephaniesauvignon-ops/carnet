@@ -425,11 +425,20 @@ export function echeances(p, de, a) {
   return r;
 }
 export const memeNom = (a, b) => { const x = cleMarchand(a), y = cleMarchand(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) > 3 && (` ${x} `.includes(` ${y} `) || ` ${y} `.includes(` ${x} `)))); };
+/** Prévision d'argent reçu : revenu, ou argent du conjoint (transfert). Son versement au compte joint en est un aussi, pour le compte joint. */
+export const entrePrevu = p => p.nature === 'revenu' || p.nature === 'transfert';
+const recoit = p => entrePrevu(p) || (p.nature === 'contribution' && p.compte === 'partenaire');
 /** Rattache chaque échéance au paiement réel s'il existe : une prévision payée n'est plus à venir. */
 export function suivre(prevus, ops, de, a) {
   const E = prevus.filter(p => !p.supprime).flatMap(p => echeances(p, de, a).filter(d => !p.sautes?.includes(d)).map(date => ({ p, date, montant: p.montant, op: null })));
   const O = ops.filter(o => !o.supprime && (o.nature === 'depense' || o.nature === 'contribution') && o.date >= ajouterMois(de, -1)), paires = [];
-  for (const e of E) for (const o of O) {
+  const I = ops.filter(o => !o.supprime && o.montant > 0 && o.moyen !== 'especes' && ['revenu', 'transfert'].includes(o.nature) && o.date >= ajouterMois(de, -1)), miens = E.some(e => recoit(e.p)) ? doubles(ops) : null;
+  for (const e of E) if (recoit(e.p)) for (const o of I) {
+    const { p } = e, j = ecartJours(o.date, e.date), k = p.nature === 'contribution' ? 'joint' : p.compte; if (j > (FREQUENCES[p.freq][1] > 1 || p.freq === 'unique' ? 20 : 10) || releve(o) !== k || (k === 'joint' && miens.arrivees.has(o.id))) continue;
+    const lie = o.prevu === p.id, nom = memeNom(o.marchand, p.nom), proche = o.montant >= p.montant / 2 && o.montant <= p.montant * 2;
+    if (lie || (nom && proche) || (o.montant === p.montant && j <= 7)) paires.push({ e, o, s: j - (lie ? 100 : nom ? 30 : 0) - (o.montant === p.montant ? 5 : 0) });
+  }
+  for (const e of E) if (!entrePrevu(e.p)) for (const o of O) {
     const { p } = e, j = ecartJours(o.date, e.date), m = -o.montant; if (j > (FREQUENCES[p.freq][1] > 1 || p.freq === 'unique' ? 20 : 10) || o.nature !== p.nature || o.compte !== p.compte) continue;
     const lie = o.prevu === p.id, nom = memeNom(o.marchand, p.nom) || p.nature === 'contribution', proche = m >= p.montant / 2 && m <= p.montant * 2;
     if (lie || (nom && proche) || (m === p.montant && j <= 5 && (o.cat === p.cat || estGenerique(o.marchand)))) paires.push({ e, o, s: j - (lie ? 100 : nom ? 30 : 0) - (m === p.montant ? 5 : 0) });
@@ -444,11 +453,61 @@ export function alertes(prevus, ops, aujourdhui) {
   for (const p of prevus) {
     if (p.supprime) continue;
     const vus = suivi.filter(e => e.p === p && e.op).map(e => e.op).sort((a, b) => a.date < b.date ? 1 : -1);
-    if (!p.arret && p.freq !== 'unique' && vus[0] && Math.abs(-vus[0].montant - p.montant) >= Math.max(50, p.montant * .02) && vus[0].date > (p.prixVu || '')) r.push({ type: 'prix', p, op: vus[0] });
+    if (!p.arret && p.freq !== 'unique' && vus[0] && Math.abs(Math.abs(vus[0].montant) - p.montant) >= Math.max(50, p.montant * .02) && vus[0].date > (p.prixVu || '')) r.push({ type: 'prix', p, op: vus[0] });
     if (p.arret) { const o = ops.find(o => !o.supprime && o.nature === p.nature && o.compte === p.compte && o.date > p.arret && ecartJours(o.date, p.arret) > 3 && o.date > (p.prixVu || '') && memeNom(o.marchand, p.nom)); if (o) r.push({ type: 'arrete', p, op: o }); }
   }
   return r;
 }
+/** Revenus réguliers (salaire) pas encore programmés. */
+export function proposerRevenus(prevus, ops, ecartes = []) {
+  const L = ops.filter(o => !o.supprime && o.nature === 'revenu' && o.montant > 0 && ['perso', 'joint'].includes(releve(o))), max = ops.reduce((m, o) => !o.supprime && o.date > m ? o.date : m, ''), g = new Map(), r = [];
+  for (const o of L) { const k = groupeDe(cleMarchand(o.marchand))?.nom || cleMarchand(o.marchand); if (k) (g.get(k) || g.set(k, []).get(k)).push(o); }
+  for (const l of g.values()) {
+    l.sort((a, b) => a.date < b.date ? 1 : -1); const x = l.slice(0, 6), v = x.map(o => o.montant).sort((a, b) => a - b), med = v[v.length >> 1], bons = x.filter(o => Math.abs(o.montant - med) <= med * .1);
+    if (new Set(bons.map(o => o.date.slice(0, 7))).size < 3 || ecartJours(bons[0].date, max) > 60) continue;
+    if (!ecartes.includes(cleMarchand(bons[0].marchand)) && !prevus.some(p => !p.supprime && entrePrevu(p) && (memeNom(p.nom, bons[0].marchand) || p.montant === bons[0].montant))) r.push({ nom: bons[0].marchand, montant: bons[0].montant, dernier: bons[0].date, op: bons[0], freq: 'mensuel' });
+  }
+  return r;
+}
+// ---------- Soldes ----------
+/** Une même somme peut figurer deux fois : le départ et l'arrivée d'un virement, le débit de la banque et le détail PayPal. On les associe une à une. */
+export function doubles(ops) {
+  const A = ops.filter(o => !o.supprime), associer = (L, D) => { const pris = new Map(), vus = new Set(); for (const o of L) { const x = D.filter(d => !vus.has(d.id) && Math.abs(d.montant) === Math.abs(o.montant) && ecartJours(d.date, o.date) <= 6).sort((a, b) => ecartJours(a.date, o.date) - ecartJours(b.date, o.date))[0]; if (x) { vus.add(x.id); pris.set(o.id, x); } } return { pris, vus }; };
+  const recu = k => A.filter(o => o.montant > 0 && releve(o) === k && ['transfert', 'revenu'].includes(o.nature)), vers = A.filter(o => o.nature === 'contribution' && o.compte !== 'joint'), moi = associer(vers.filter(o => o.compte === 'perso'), recu('joint')), lui = associer(vers.filter(o => o.compte === 'partenaire'), recu('joint').filter(o => !moi.vus.has(o.id)));
+  const rech = associer(A.filter(rechargeCarte), recu('prepayee')), pp = associer(A.filter(o => releve(o) === 'paypal' && o.montant < 0 && o.nature === 'depense'), A.filter(o => o.nature === 'transfert' && o.montant < 0 && o.moyen === 'paypal' && releve(o) !== 'paypal'));
+  return { arrivees: moi.vus, connus: new Set([...moi.pris.keys(), ...lui.pris.keys(), ...rech.pris.keys(), ...pp.pris.keys()]) };
+}
+const rechargeCarte = o => !o.supprime && o.nature === 'transfert' && o.montant < 0 && releve(o) === 'perso' && estRecharge(o) && !RECHARGE_AUTRE.test(o.avantBenef?.marchand || o.marchand);
+/** Ce qu'une opération change sur les comptes suivis : [[compte, montant signé]]. Les espèces ne passent par aucun compte. */
+export function effetCompte(o, D) {
+  const r = releve(o), seul = !D.connus.has(o.id);
+  if (r === 'paypal') return o.nature === 'depense' && seul && ['perso', 'joint'].includes(o.compte) ? [[o.compte, o.montant]] : [];
+  if (o.moyen === 'especes' && o.nature !== 'retrait') return [];
+  const x = ['perso', 'joint', 'prepayee'].includes(r) ? [[r, o.montant]] : [];
+  if (o.nature === 'contribution' && o.compte !== 'joint' && seul) x.push(['joint', -o.montant]);
+  if (rechargeCarte(o) && seul) x.push(['prepayee', -o.montant]);
+  return x;
+}
+/** Mouvements d'un compte depuis le solde indiqué, avec le solde après chacun. s = { montant, date, t }. */
+export function mouvements(ops, k, s) {
+  if (!s) return null;
+  const D = doubles(ops), L = [];
+  for (const o of ops) {
+    if (o.supprime) continue;
+    const d = dateAchat(texteBanque(o), o.date); if (d < s.date || (d === s.date && (o.lot || !(o.cree > s.t)))) continue; // le jour même : seulement ce qui est noté après
+    const m = effetCompte(o, D).filter(x => x[0] === k).reduce((a, x) => a + x[1], 0); if (m) L.push({ o, d, m });
+  }
+  L.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.o.cree < b.o.cree ? -1 : 1);
+  let c = s.montant; for (const x of L) x.apres = c += x.m;
+  return { liste: L, solde: c };
+}
+const effetPrevu = (p, k) => {
+  if (entrePrevu(p)) return p.compte === k ? p.montant : 0;
+  if (p.nature === 'contribution') return k === 'joint' ? (p.compte === 'joint' ? 0 : p.montant) : p.compte === k ? -p.montant : 0;
+  return p.moyen === 'especes' ? 0 : (p.moyen === 'prepayee' ? 'prepayee' : p.compte) === k ? -p.montant : 0;
+};
+/** Ce qui est programmé et pas encore passé sur un compte, jusqu'à une date. Une échéance d'avant le solde indiqué y est déjà comprise. */
+export const attendus = (prevus, ops, k, s, auj, fin) => suivre(prevus, ops, ajouterMois(auj, -1), fin).filter(e => !e.op && (e.date >= auj || e.date > s.date)).map(e => ({ ...e, m: effetPrevu(e.p, k) })).filter(e => e.m);
 /** Paiements qui reviennent et ne sont pas encore programmés : mensuels, puis annuels. */
 export function proposer(prevus, ops, ecartes = []) {
   const actifs = ops.filter(o => !o.supprime), max = actifs.reduce((m, o) => o.date > m ? o.date : m, ''), R = recurrents(actifs).filter(r => ecartJours(r.dernier, max) <= 60);
