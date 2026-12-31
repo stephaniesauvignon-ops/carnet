@@ -345,6 +345,11 @@ export function motifVirement(o) {
   const t = texteBanque(o), recu = t.match(/^COD\. ?DISP\. +(?:SUPP +)?(?:\S*\d\S* +)?(.+?) +Bonifico A Vostro Favore/i), envoye = t.match(/Disposto A Favore Di:? +(.+)$/i); let m = '';
   if (recu) { const p = recu[1].replace(/^R (?=\S)/, '').split(/ R (?=[A-Z])/); m = p[1] && p[1].startsWith(p[0].split(' ').slice(0, 2).join(' ')) ? p[1] : p[0]; m = m.replace(/ (PERS\b|ADMIN|DP PILOTE|CF \d).*$/i, ''); }
   else if (envoye) { const nom = nomLisible(o.avantBenef?.marchand || o.marchand).replace(/^.*favore di:? */i, ''); if (nom && sansAccent(envoye[1]).startsWith(sansAccent(nom))) m = envoye[1].slice(nom.length).replace(/ A$/, ''); }
+  // Autres présentations du relevé : on retire tout ce qui n'est pas le motif (formules de la banque, codes, nom de l'expéditeur).
+  if (!m && o.montant > 0 && /a vostro favore/i.test(t)) {
+    const paie = t.match(/\b(salaire|stipendio) +([a-zà-ÿ]+) +(\d{4})\b/i), nom = nomLisible(o.marchand).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    m = paie ? paie[0] : t.replace(/\bbenef\b.*$/i, ' ').replace(nom ? new RegExp(nom, 'gi') : /$^/, ' ').replace(/bonifico( istantaneo)?( a vostro favore)?|a vostro favore|disposto da:?|\bmitt\b\.?:?|\bcod\.( ?disp\.?)?:?|\bsupp\b|\bcausale:?|\b(?=\S*[a-z])(?=\S*\d)\S+|\b\d{5,}\b|·/gi, ' ').replace(/^[\s.:,-]+|[\s.:,-]+$/g, '').replace(/^R (?=\S)/, '');
+  }
   m = m.replace(/\s+/g, ' ').trim(); return /[a-z]{3}/i.test(m) && !/^null$/i.test(m) && !/paypal/i.test(m) ? (m[0].toUpperCase() + m.slice(1).toLowerCase()).slice(0, 80) : '';
 }
 /** Recherche dans la liste. */
@@ -594,8 +599,15 @@ const RECHARGE_RECUE = /^\W*ricarica\b/;
 const FRAIS_RECHARGE = /\bcosto (della )?ricarica/;
 export const estFraisRecharge = o => o.montant < 0 && o.montant >= -500 && FRAIS_RECHARGE.test(sansAccent([o.marchand, ...(o.bruts || []).flatMap(b => Object.values(b.donnees || {}).filter(v => typeof v === 'string'))].join(' | ')));
 /** Remet en dépense les frais de recharge importés comme transferts, et en transferts les recharges reçues importées comme revenus. Une nature déjà changée à la main n'est pas touchée. */
-export const corrigerFrais = (ops, maj) => ops.filter(o => !o.supprime && !o.histo?.some(x => x.champ === 'nature')).flatMap(o => o.nature === 'transfert' && estFraisRecharge(o) ? [modifier(o, { nature: 'depense', cat: 'Frais bancaires', aVerifier: false, motif: '' }, maj)]
-  : o.nature === 'revenu' && o.montant > 0 && releve(o) === 'prepayee' && RECHARGE_RECUE.test(sansAccent(o.marchand)) ? [modifier(o, { nature: 'transfert', cat: '', aVerifier: false, motif: '' }, maj)] : []);
+export const corrigerFrais = (ops, maj) => ops.filter(o => !o.supprime).flatMap(o => {
+  const main = c => o.histo?.some(x => x.champ === c), r = {};
+  if (!main('nature') && o.nature === 'transfert' && estFraisRecharge(o)) Object.assign(r, { nature: 'depense', cat: 'Frais bancaires', aVerifier: false, motif: '' });
+  else if (!main('nature') && o.nature === 'revenu' && o.montant > 0 && releve(o) === 'prepayee' && RECHARGE_RECUE.test(sansAccent(o.marchand))) Object.assign(r, { nature: 'transfert', cat: '', aVerifier: false, motif: '' });
+  if (o.nature === 'revenu' && o.montant > 0 && noteFausse(o) && !main('note')) r.note = '';
+  return Object.keys(r).length ? [modifier(o, r, maj)] : [];
+});
+/** Note de l'ancien classeur sur les cartes des enfants, posée par erreur sur des revenus. */
+const noteFausse = o => /^postepay des /i.test(o.note || '') && (o.bruts || []).some(b => b.donnees?.['Note de classement'] === o.note);
 /** Recharge de la carte prépayée : jamais un versement au compte joint, même à montant égal. */
 export const estRecharge = o => !estFraisRecharge(o) && /ricarica|recharge/i.test([o.marchand, o.type, o.bruts?.[0]?.donnees?.['Type de dépense']].join(' '));
 /** Repère les classements douteux sans changer les catégories. */

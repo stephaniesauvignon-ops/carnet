@@ -404,3 +404,13 @@ test('rappel des relevés du mois précédent, à partir du 7', () => {
   a.equal(f('2027-01-06', []), null); a.deepEqual(f('2027-01-07', [L('perso', '2026-12-15T10:00:00Z')]), ['2026-12', 'perso', 'joint']);
   a.deepEqual(f('2027-01-08', [L('perso', '2027-01-08T10:00:00Z')]), ['2026-12', 'joint']); a.equal(f('2027-01-08', [L('perso', '2027-01-08T10:00:00Z')], ['joint']), null);
 });
+
+test('note du classeur posée par erreur sur un revenu : retirée, jamais sur une dépense', () => {
+  const N0 = 'Postepay des enfants', o = (id, x = {}) => ({ ...op({ montant: 9000 }), id, nature: 'revenu', compte: 'perso', releve: 'perso', moyen: 'virement', note: N0, bruts: [{ donnees: { 'ID historique': 'x', 'Note de classement': N0 } }], histo: [], ...x });
+  a.deepEqual(N.corrigerFrais([o('a'), o('b', { nature: 'depense', montant: -500 }), o('c', { note: 'ma note' }), o('d', { bruts: [] })], 'T').map(x => [x.id, x.note, x.nature]), [['a', '', 'revenu']]);
+});
+test('motif de salaire, autre présentation du relevé', () => {
+  const o = d => ({ ...op({ date: '2026-10-26', montant: 9000, marchand: 'ISTITUTO PROVA' }), moyen: 'virement', releve: 'perso', motif: '', empreintes: [], bruts: [{ donnees: { Operazione: 'BONIFICO A VOSTRO FAVORE', Dettagli: d } }] }), m = d => N.motifVirement(o(d));
+  a.equal(m('COD. DISP.: 0126102512345678 CASH 1D9300000 R SALAIRE OCTOBRE 2026 ADMIN Bonifico a Vostro favore disposto da: MITT.: ISTITUTO PROVA BENEF.: X'), 'Salaire octobre 2026');
+  a.equal(m('Bonifico a Vostro favore disposto da: MITT.: ISTITUTO PROVA COD. DISP.: 0126102512345678 Rimborso libri BENEF.: X'), 'Rimborso libri'); a.equal(m('Bonifico a Vostro favore disposto da: MITT.: ISTITUTO PROVA BENEF.: X'), '');
+});
