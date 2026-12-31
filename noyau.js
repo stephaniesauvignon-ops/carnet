@@ -339,16 +339,20 @@ export const virementEnvoye = o => estVirement(o) || (!o.supprime && o.nature ==
 export const estUnVirement = o => virementRecu(o) || virementEnvoye(o);
 /** Prélèvement automatique (énergie, téléphone, impôts) : rangé par la banque avec les virements, mais demandé par le fournisseur. */
 export const estPrelevement = o => !o.supprime && o.moyen === 'virement' && o.montant < 0 && !estUnVirement(o);
+const MOIS_IT = { gennaio: 'janvier', febbraio: 'février', marzo: 'mars', aprile: 'avril', maggio: 'mai', giugno: 'juin', luglio: 'juillet', agosto: 'août', settembre: 'septembre', ottobre: 'octobre', novembre: 'novembre', dicembre: 'décembre' };
 /** Motif d'un virement, tel que la banque l'a transmis : « Salaire mars 2026 ». Vide si le relevé n'en donne pas. */
 export function motifVirement(o) {
   if (!(o.bruts || []).length) return '';
   const t = texteBanque(o), recu = t.match(/^COD\. ?DISP\. +(?:SUPP +)?(?:\S*\d\S* +)?(.+?) +Bonifico A Vostro Favore/i), envoye = t.match(/Disposto A Favore Di:? +(.+)$/i); let m = '';
   if (recu) { const p = recu[1].replace(/^R (?=\S)/, '').split(/ R (?=[A-Z])/); m = p[1] && p[1].startsWith(p[0].split(' ').slice(0, 2).join(' ')) ? p[1] : p[0]; m = m.replace(/ (PERS\b|ADMIN|DP PILOTE|CF \d).*$/i, ''); }
   else if (envoye) { const nom = nomLisible(o.avantBenef?.marchand || o.marchand).replace(/^.*favore di:? */i, ''); if (nom && sansAccent(envoye[1]).startsWith(sansAccent(nom))) m = envoye[1].slice(nom.length).replace(/ A$/, ''); }
+  // Salaire écrit en italien : « competenze mese di ottobre 2026 ».
+  const it = o.montant > 0 && sansAccent(t).match(/\b(?:competenze|stipendio)(?: del)?(?: mese)?(?: di)? (gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre) (\d{4})\b/);
+  if (it) return `Salaire ${MOIS_IT[it[1]]} ${it[2]}`;
   // Autres présentations du relevé : on retire tout ce qui n'est pas le motif (formules de la banque, codes, nom de l'expéditeur).
   if (!m && o.montant > 0 && /a vostro favore/i.test(t)) {
     const paie = t.match(/\b(salaire|stipendio) +([a-zà-ÿ]+) +(\d{4})\b/i), nom = nomLisible(o.marchand).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    m = paie ? paie[0] : t.replace(/\bbenef\b.*$/i, ' ').replace(nom ? new RegExp(nom, 'gi') : /$^/, ' ').replace(/bonifico( istantaneo)?( a vostro favore)?|a vostro favore|disposto da:?|\bmitt\b\.?:?|\bcod\.( ?disp\.?)?:?|\bsupp\b|\bcausale:?|\b(?=\S*[a-z])(?=\S*\d)\S+|\b\d{5,}\b|·/gi, ' ').replace(/^[\s.:,-]+|[\s.:,-]+$/g, '').replace(/^R (?=\S)/, '');
+    m = paie ? paie[0] : t.replace(/\bbenef\b.*$/i, ' ').replace(nom ? new RegExp(nom, 'gi') : /$^/, ' ').replace(/accredito beu con contabile|bonifico( istantaneo)?( a vostro favore)?|a vostro favore|disposto da:?|\bmitt\b\.?:?|\bcod\.( ?disp\.?)?:?|\bsupp\b|\bcausale:?|\b(?=\S*[a-z])(?=\S*\d)\S+|\b\d{5,}\b|·/gi, ' ').replace(/^[\s.:,-]+|[\s.:,-]+$/g, '').replace(/^R (?=\S)/, '');
   }
   m = m.replace(/\s+/g, ' ').trim(); return /[a-z]{3}/i.test(m) && !/^null$/i.test(m) && !/paypal/i.test(m) ? (m[0].toUpperCase() + m.slice(1).toLowerCase()).slice(0, 80) : '';
 }

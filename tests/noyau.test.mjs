@@ -414,3 +414,9 @@ test('motif de salaire, autre présentation du relevé', () => {
   a.equal(m('COD. DISP.: 0126102512345678 CASH 1D9300000 R SALAIRE OCTOBRE 2026 ADMIN Bonifico a Vostro favore disposto da: MITT.: ISTITUTO PROVA BENEF.: X'), 'Salaire octobre 2026');
   a.equal(m('Bonifico a Vostro favore disposto da: MITT.: ISTITUTO PROVA COD. DISP.: 0126102512345678 Rimborso libri BENEF.: X'), 'Rimborso libri'); a.equal(m('Bonifico a Vostro favore disposto da: MITT.: ISTITUTO PROVA BENEF.: X'), '');
 });
+
+test('salaire écrit en italien sur le relevé', () => {
+  const m = d => N.motifVirement({ ...op({ date: '2026-10-26', montant: 9000, marchand: 'Istituto Prova' }), moyen: 'virement', releve: 'perso', motif: '', empreintes: [], bruts: [{ donnees: { Causale: 'ACCREDITO BEU CON CONTABILE', Descrizione: d } }] }), f = ' Bonifico a Vostro favore disposto da: MITT.: Istituto Prova BENEF.: X';
+  a.equal(m('ACCREDITO COMPETENZE MESE DI OTTOBRE 2026' + f), 'Salaire octobre 2026'); a.equal(m('ACCREDITO COMPETENZE DICEMBRE 2026' + f), 'Salaire décembre 2026');
+  a.equal(m('ACCREDITO TREDICESIMA 2026' + f), 'Accredito tredicesima 2026'); a.equal(m(f.trim()), '');
+});
