@@ -66,7 +66,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '56, du 31 décembre 2026';
+const VERSION = '57, du 31 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, cpt: '', memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 /** Le message vit dans la fenêtre ouverte : ailleurs, il serait caché derrière elle et ses boutons ne répondraient pas. */
@@ -653,7 +653,7 @@ function listeLien(o) {
 function feuilleOp(id, nature) {
   const o = ops.find(x => x.id === id); if (!o) return; const nat = nature || o.nature; E.lien = null;
   const catP = E.detail && o.aVerifier && N.propositions(ops, C.regles).find(g => g.k === E.detail.k)?.cat || o.cat, c = cat(catP), voyages = [...new Set(ops.map(x => x.voyage).filter(Boolean))];
-  ouvrirFeuille(`${titre('Modifier')}${causale([o])}${['depense', 'remboursement'].includes(o.nature) && !o.benef ? quiEst(o.marchand) : ''}${choixBenef([o], 'benefop', o.id)}<form id="fop" autocomplete="off" data-id="${h(id)}"><div class="duo"><label>Montant (€)<input name="montant" inputmode="decimal" required value="${(Math.abs(o.montant) / 100).toFixed(2).replace('.', ',')}"></label><label>Date<input name="date" type="date" required value="${o.date}"></label></div>
+  ouvrirFeuille(`${titre('Modifier')}${causale([o])}${['depense', 'remboursement'].includes(o.nature) && !o.benef ? quiEst(o.marchand) + (o.marchand && !N.estGenerique(o.marchand) ? `<p><button class="lien" data-a="rapp" data-id="${h(N.nomCommercant(o.marchand))}">Rapprocher d'autres noms</button></p>` : '') : ''}${choixBenef([o], 'benefop', o.id)}<form id="fop" autocomplete="off" data-id="${h(id)}"><div class="duo"><label>Montant (€)<input name="montant" inputmode="decimal" required value="${(Math.abs(o.montant) / 100).toFixed(2).replace('.', ',')}"></label><label>Date<input name="date" type="date" required value="${o.date}"></label></div>
   <label>Commerçant<input name="marchand" autocomplete="off" value="${h(o.marchand)}"></label><div id="lop"></div><label>Type d'achat<select name="cat">${options(C.cats.map(x => [x.id, x.nom]), catP, 'À classer')}</select></label><label>Détail du type<input name="sous" list="dsous" value="${h(o.sous)}"></label><datalist id="dsous">${(c?.subs || []).map(s => `<option value="${h(s)}">`).join('')}</datalist>
   <fieldset><legend>Pour qui</legend>${C.membres.map(m => `<label><input type="checkbox" name="pour" value="${h(m)}"${o.pour.includes(m) ? ' checked' : ''}>${h(nomC(m))}</label>`).join('')}</fieldset>
   <div class="duo"><label>Contexte<select name="contexte">${options(C.contextes, o.contexte, 'Non précisé')}</select></label><label>Nature<select name="nature">${options(Object.entries(N.NATURES), nat)}</select></label><label>Qui paie<select name="compte">${options(comptes(), o.compte)}</select></label><label>Comment<select name="moyen">${options(moyens(), o.moyen)}</select></label></div>
@@ -896,6 +896,7 @@ const A = {
   },
   allerverif: d => { C.mar = null; E.file = 'classer'; const R = rang(); R.passes = R.passes.filter(k => k !== d.id); if (R.br?.k !== d.id) R.br = null; R.en = d.id; E.serie = null; E.pq = []; memoriser(); feuille.close(); rendre(); },
   rapp: d => {
+    if ($('#fop') && retenir()) return;
     const nom = d.id || '', g = C.groupes.find(x => x.nom === nom), vues = N.clesVues(actives()), base = new Set(nom ? vues.filter(x => N.nomDeCle(x.k) === nom).map(x => x.k) : []), q = g ? g.mot : d.rev ? d.v : N.motCle(nom);
     E.rapp = { ancien: g?.nom, vues, base, choix: new Map(), q, nom: g?.nom || majuscule(q || nom), nomMis: !!g, futur: g ? !!g.mot : true, op: d.op, de: nom, rev: !!d.rev }; feuilleRapp();
   },

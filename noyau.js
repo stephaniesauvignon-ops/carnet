@@ -110,7 +110,7 @@ export const groupeDe = k => GROUPES.find(g => g.cles.includes(k)) || GROUPES.fi
 /** Nom sous lequel un commerçant est compté dans l'analyse. */
 /** « Amazon.it*AB12 » n'a plus de lettres une fois le code retiré : on garde au moins le nom. */
 export const cleNom = l => cleMarchand(l) || (/ama?zo?n|amzn/.test(sansAccent(l)) ? 'amazon' : '');
-export const nomDeCle = k => groupeDe(k)?.nom || (/ama?zo?n|amzn/.test(k) ? 'Amazon' : k || 'Sans nom'); // Amazon écrit son nom de plusieurs façons
+export const nomDeCle = k => groupeDe(k)?.nom || (/ama?zo?n|amzn/.test(k) ? 'Amazon' : /^trenit(alia)?\b/.test(k) ? 'Trenitalia' : k || 'Sans nom'); // Amazon et Trenitalia écrivent leur nom de plusieurs façons
 export const nomCommercant = l => { let n = NOMS.get(l); if (!n) NOMS.set(l, n = nomDeCle(cleNom(l))); return n; };
 const COURANTS = new Set('paypal bonifico pagamento addebito carta conto favore ristorante trattoria osteria pizzeria caffe gelateria panificio pasticceria forno supermercato supermercati market farmacia parafarmacia libreria cartoleria cinema teatro hotel albergo boutique negozio store shop metro treno stazione centro casa italia italy europe roma torino napoli palermo firenze genova bologna venezia paris france london piazza corso viale largo stipendio versement condominio societa ltd limited gmbh sarl'.split(' '));
 /** Premier mot qui distingue vraiment ce commerçant (« paypal vinted » donne « vinted »). */

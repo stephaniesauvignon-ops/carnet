@@ -393,3 +393,7 @@ test('remboursement : dépenses du même type, pas encore remboursées', () => {
   const O = [r, d('a', '2025-05-30'), d('b', '2025-06-03'), d('c', '2025-06-01', { cat: 'Autre' }), d('e', '2025-02-20'), d('f', '2025-07-01'), d('g', '2024-01-01'), { ...d('s', '2025-03-19', { montant: 5000, nature: 'remboursement' }), lies: ['e'] }];
   a.deepEqual(N.memeType(O, r, 'IF').map(x => x.id), ['b', 'a']); a.deepEqual(N.memeType(O, r, ''), []);
 });
+
+test('Trenit et Trenitalia : un seul commerçant', () => {
+  a.deepEqual(['TRENIT S086510B ROMA', 'TRENITALIA - PT WL', 'Trenitalia Pt Wl Roma', 'TRENORD MILANO'].map(N.nomCommercant).map(x => x === 'Trenitalia'), [true, true, true, false]);
+});
