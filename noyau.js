@@ -811,6 +811,13 @@ export function couverture(ops, aujourdhui, lots = []) {
     return { id, premier, vus: x, manquants: premier ? mois.filter(m => m > premier && !x.has(m)) : [], douteux: id === 'perso' || id === 'joint' ? mois.filter(m => m < aujourdhui.slice(0, 7) && x.get(m)?.a <= 20) : [] };
   }) };
 }
+/** Relevés du mois précédent encore à charger, à partir du 7. Un relevé compte seulement s'il a été chargé une fois le mois fini. */
+export function aCharger(ops, aujourdhui, lots = [], rien = []) {
+  if (+aujourdhui.slice(8) < 7) return null;
+  const debut = aujourdhui.slice(0, 7) + '-01', mois = ajouterMois(debut, -1).slice(0, 7);
+  const liste = couverture(ops, aujourdhui, lots).comptes.filter(c => c.premier).map(c => ({ id: c.id, rien: rien.includes(c.id), fait: rien.includes(c.id) || lots.some(l => l.releve === c.id && (l.mois || []).includes(mois) && l.date.slice(0, 10) >= debut) }));
+  return liste.some(c => !c.fait) ? { mois, liste } : null;
+}
 /** Opérations du classeur absentes du relevé de la banque alors que celui-ci couvre leur date. Chacune peut faire double emploi avec une ligne de la banque. */
 export function nonConfirmees(ops) {
   const hist = e => e.cle.startsWith('hist|'), banque = (o, r) => (o.empreintes || []).filter(e => e.cle.startsWith(r + '|')), l = ops.filter(o => !o.supprime && !o.demo), pris = new Set(), res = [];

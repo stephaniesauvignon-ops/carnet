@@ -397,3 +397,10 @@ test('remboursement : dépenses du même type, pas encore remboursées', () => {
 test('Trenit et Trenitalia : un seul commerçant', () => {
   a.deepEqual(['TRENIT S086510B ROMA', 'TRENITALIA - PT WL', 'Trenitalia Pt Wl Roma', 'TRENORD MILANO'].map(N.nomCommercant).map(x => x === 'Trenitalia'), [true, true, true, false]);
 });
+
+test('rappel des relevés du mois précédent, à partir du 7', () => {
+  const e = (r, date) => ({ ...op({ date }), releve: r, empreintes: [{ cle: `${r}|${date}|1|x|1`, date }] }), O = [e('perso', '2026-11-30'), e('perso', '2026-12-10'), e('joint', '2026-11-30')], L = (releve, date) => ({ releve, mois: ['2026-12'], date });
+  const f = (j, l, r) => { const x = N.aCharger(O, j, l, r); return x && [x.mois, ...x.liste.filter(c => !c.fait).map(c => c.id)]; };
+  a.equal(f('2027-01-06', []), null); a.deepEqual(f('2027-01-07', [L('perso', '2026-12-15T10:00:00Z')]), ['2026-12', 'perso', 'joint']);
+  a.deepEqual(f('2027-01-08', [L('perso', '2027-01-08T10:00:00Z')]), ['2026-12', 'joint']); a.equal(f('2027-01-08', [L('perso', '2027-01-08T10:00:00Z')], ['joint']), null);
+});
