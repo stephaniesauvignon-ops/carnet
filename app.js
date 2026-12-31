@@ -66,7 +66,7 @@ const nomC = id => C.libelles[id] || (id === 'couple' ? 'Couple' : id), comptes 
 // ---------- État ----------
 const vierge = () => ({ m: '', date: '', ...C.dernier, marchand: '', nature: 'depense', freq: '', fin: '', pour: C.dernier.compte === 'joint' ? [...C.membres] : [] });
 /** À augmenter à chaque mise à jour, comme dans sw.js. */
-const VERSION = '55, du 29 décembre 2026';
+const VERSION = '56, du 31 décembre 2026';
 const E = { onglet: 'ajouter', s: null, q: '', filtre: null, max: 100, an: null, mois: null, annees: null, cpt: '', memes: true, vue: 'tout', pers: 'enfant1', file: 'classer', par: 'marchand', pq: [], payeur: 'perso', fiche: null, yAna: 0, pourCat: null, axe: 'cat', imp: null, tri: {}, detail: null, voyNeufs: [], voySaisie: null };
 let annulation = null, minuterie;
 /** Le message vit dans la fenêtre ouverte : ailleurs, il serait caché derrière elle et ses boutons ne répondraient pas. */
@@ -644,10 +644,11 @@ function blocLien(o, nature) {
 function listeLien(o) {
   const { sens, ids, q } = E.lien, mis = ops.filter(x => ids.has(x.id)), C0 = N.candidats(ops, o, sens), ind = new Map(C0.map(c => [c.o.id, c.indice]));
   const large = x => !x.supprime && x.id !== o.id && (sens === 'dep' ? x.nature === 'depense' && x.compte !== 'partenaire' : x.montant > 0 && ['revenu', 'remboursement', 'transfert'].includes(x.nature));
-  const l = (q.trim() ? N.chercher(ops.filter(large), q).sort((a, b) => a.date < b.date ? 1 : -1) : C0.map(c => c.o)).filter(x => !ids.has(x.id)).slice(0, q.trim() ? 15 : 6), som = mis.reduce((s, x) => s + Math.abs(x.montant), 0);
+  const typ = sens === 'dep' && !q.trim() ? $('#fop')?.elements.cat.value || o.cat : '', T = N.memeType(ops, o, typ).filter(x => !ids.has(x.id)), TI = new Set(T.map(x => x.id));
+  const l = (q.trim() ? N.chercher(ops.filter(large).map(x => ({ ...x, nomCat: nomCat(x.cat) })), q).sort((a, b) => a.date < b.date ? 1 : -1) : C0.map(c => c.o)).filter(x => !ids.has(x.id) && !TI.has(x.id)).slice(0, q.trim() ? 15 : 6), som = mis.reduce((s, x) => s + Math.abs(x.montant), 0);
   const li = x => `<label class="choix-l"><input type="checkbox" data-lien="${h(x.id)}"${ids.has(x.id) ? ' checked' : ''}><span><b>${h(N.nomLisible(x.marchand) || nomCat(x.cat) || 'Sans nom')}</b><small>${h([jourFr(x.date, { day: 'numeric', month: 'short', year: 'numeric' }), sens === 'dep' ? nomCat(x.cat) || 'À classer' : N.NATURES[x.nature], nomsPour(x.pour), ind.get(x.id)].filter(Boolean).join(' · '))}</small></span><b>${eur(Math.abs(x.montant))}</b></label>`;
   const M = Math.abs(o.montant), autres = sens === 'dep' && new Set(mis.map(x => x.cat)).size > 1;
-  return `${mis.map(li).join('')}${mis.length ? `<p><small>${sens === 'dep' ? `Dépense${mis.length > 1 ? 's' : ''} : ${eur(som)}, remboursé : ${eur(M)}.${som > M ? ` Reste à ta charge : <b>${eur(som - M)}</b>.` : ''}${autres ? " Ces dépenses n'ont pas le même type d'achat : tout le remboursement ira dans celui de la plus grosse." : ''}` : `Remboursé : ${eur(som)}. ${M > som ? `Reste à ta charge : <b>${eur(M - som)}</b>.` : ''}`}</small></p>` : ''}${l.map(li).join('') || (mis.length ? '' : `<p class="doux">Rien trouvé${q.trim() ? '' : " d'évident. Cherche par nom ou par montant"}.</p>`)}`;
+  return `${mis.map(li).join('')}${mis.length ? `<p><small>${sens === 'dep' ? `Dépense${mis.length > 1 ? 's' : ''} : ${eur(som)}, remboursé : ${eur(M)}.${som > M ? ` Reste à ta charge : <b>${eur(som - M)}</b>.` : ''}${autres ? " Ces dépenses n'ont pas le même type d'achat : tout le remboursement ira dans celui de la plus grosse." : ''}` : `Remboursé : ${eur(som)}. ${M > som ? `Reste à ta charge : <b>${eur(M - som)}</b>.` : ''}`}</small></p>` : ''}${T.length ? `<p class="question">${h(nomCat(typ))}, pas encore remboursées</p>${T.slice(0, 40).map(li).join('')}${T.length > 40 ? '<p class="doux">Les plus anciennes ne sont pas affichées : cherche leur nom.</p>' : ''}${l.length ? '<p class="question">Autres dépenses possibles</p>' : ''}` : ''}${l.map(li).join('') || T.length && ' ' || (mis.length ? '' : `<p class="doux">Rien trouvé${q.trim() ? '' : " d'évident. Cherche par nom ou par montant"}.</p>`)}`;
 }
 function feuilleOp(id, nature) {
   const o = ops.find(x => x.id === id); if (!o) return; const nat = nature || o.nature; E.lien = null;
@@ -1019,7 +1020,7 @@ document.addEventListener('change', e => {
     $('#llien').innerHTML = listeLien({ ...o, montant: N.signer(f.nature.value, N.lireMontant(f.montant.value) || o.montant, o.montant) });
   }
   else if (t.id === 'rmont') { const K = E.lien, M = Math.abs(N.lireMontant(t.form.montant.value) || 0) - ops.filter(x => K.ids.has(x.id)).reduce((s, x) => s + Math.abs(x.montant), 0), r = N.lireMontant(t.value) || 0; $('#rreste').textContent = r > 0 && r <= M ? `Reste à ta charge : ${eur(M - r)}. Touche « Enregistrer » en bas.` : r > M ? `C'est plus que ce qui reste à rembourser (${eur(M)}).` : 'Puis touche « Enregistrer » en bas : le remboursement est créé tout seul.'; }
-  else if (t.name === 'cat' && ['fop', 'flot'].includes(t.form?.id)) $('#dsous').innerHTML = (cat(t.value)?.subs || []).map(s => `<option value="${h(s)}">`).join('');
+  else if (t.name === 'cat' && ['fop', 'flot'].includes(t.form?.id)) { $('#dsous').innerHTML = (cat(t.value)?.subs || []).map(s => `<option value="${h(s)}">`).join(''); if (t.form.id === 'fop' && E.lien?.sens === 'dep' && $('#llien')) { const o = ops.find(x => x.id === E.lien.id); $('#llien').innerHTML = listeLien({ ...o, montant: Math.abs(N.lireMontant(t.form.montant.value) || o.montant) }); } }
 });
 /** Liste des opérations derrière la fiche, avec les mêmes filtres et les mêmes années. */
 function ouvrirOps(axe, valeur, an) {

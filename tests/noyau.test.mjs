@@ -387,3 +387,9 @@ test('remboursement en espèces créé depuis la dépense', () => {
   a.deepEqual([r.id, r.montant, r.nature, r.moyen, r.cat, r.pour, r.lies, r.marchand, r.aVerifier], ['r', 2000, 'remboursement', 'especes', 'Loisirs', ['enfant1'], ['d'], 'Prova', false]);
   const f = N.flux([d, r]); a.deepEqual([f.depenses, f.especes], [3000, 0]);
 });
+
+test('remboursement : dépenses du même type, pas encore remboursées', () => {
+  const d = (id, date, x = {}) => ({ ...op({ date, montant: -1000 }), id, nature: 'depense', compte: 'perso', cat: 'IF', supprime: false, ...x }), r = d('r', '2025-06-20', { montant: 21550, nature: 'remboursement' });
+  const O = [r, d('a', '2025-05-30'), d('b', '2025-06-03'), d('c', '2025-06-01', { cat: 'Autre' }), d('e', '2025-02-20'), d('f', '2025-07-01'), d('g', '2024-01-01'), { ...d('s', '2025-03-19', { montant: 5000, nature: 'remboursement' }), lies: ['e'] }];
+  a.deepEqual(N.memeType(O, r, 'IF').map(x => x.id), ['b', 'a']); a.deepEqual(N.memeType(O, r, ''), []);
+});

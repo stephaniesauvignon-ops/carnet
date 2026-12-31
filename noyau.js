@@ -639,6 +639,11 @@ export function candidats(ops, o, sens) {
   }
   return r.sort((a, b) => b.p - a.p);
 }
+/** Dépenses du même type d'achat, pas encore reliées à un autre remboursement : une mission en compte plusieurs, souvent plus petites que la somme reçue. */
+export function memeType(ops, o, cat) {
+  const L = liens(ops), j = x => (Date.parse(x.date) - Date.parse(o.date)) / 864e5;
+  return !cat ? [] : ops.filter(x => !x.supprime && x.id !== o.id && !!x.demo === !!o.demo && x.nature === 'depense' && x.compte !== 'partenaire' && x.cat === cat && j(x) <= 5 && j(x) >= -180 && !(L.get(x.id) || []).some(r => r.id !== o.id)).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+}
 /** Le remboursement reprend le type d'achat, les personnes et le voyage de la dépense (la plus grosse s'il y en a plusieurs). */
 export function lier(r, deps, maj) {
   const d = [...deps].sort((a, b) => a.montant - b.montant)[0]; if (!d) return modifier(r, { lies: [] }, maj);
